@@ -6112,6 +6112,17 @@ function handleSaveStudentScores(body) {
       }
     }
     const tKeys = Date.now();
+    perfMark("save.readKeys(" + dataRowCount + ")", tStart);
+
+    // ===== ทดลองวัด (อ่านอย่างเดียว ไม่เปลี่ยนผลการบันทึก) 12 ธ.ค. 2569 =====
+    // วัดว่าการค้นแถวของห้องด้วย TextFinder + อ่านเฉพาะแถวนั้น เร็วกว่าและได้ผลตรงกับการอ่านทั้งชีตหรือไม่
+    if (SAVE_LOOKUP_PROBE) {
+      try {
+        probeSaveLookup(sheet, colIndex, lastRow, wantClass, wantSubject, wantYear, wantSem, activeIdsForScores, matchedRows, maxScoreNum, keyBlock, kScoreId);
+      } catch (probeErr) {
+        perfMark("probe.error", Date.now());
+      }
+    }
 
     // --- 2) คอลัมน์รายละเอียด เฉพาะแถวที่ตรง ---
     const detailIdx = [colIndex.ComponentID, colIndex.SubComponentID, colIndex.Score];
@@ -6236,6 +6247,82 @@ function handleSaveStudentScores(body) {
   }
 }
 
+
+// เปิด/ปิดการทดลองวัดวิธีค้นแถวแบบใหม่ในการบันทึกคะแนน (อ่านอย่างเดียว) — ปิดได้โดยตั้งเป็น false
+const SAVE_LOOKUP_PROBE = true;
+
+function probeSaveLookup(sheet, colIndex, lastRow, wantClass, wantSubject, wantYear, wantSem, activeIds, trueMatchedRows, trueMaxScoreNum, keyBlock, kScoreId) {
+  if (lastRow < 2) return;
+  // 1) ค้นแถวของห้องด้วย TextFinder ในคอลัมน์ ClassID (ข้อมูลสด)
+  const t1 = Date.now();
+  const found = sheet
+    .getRange(2, colIndex.ClassID + 1, lastRow - 1, 1)
+    .createTextFinder(wantClass)
+    .matchEntireCell(true)
+    .matchCase(true)
+    .findAll();
+  const classRows = found.map((r) => r.getRow()).sort((a, b) => a - b);
+  perfMark("probe.findClass(n=" + classRows.length + ")", t1);
+
+  // 2) อ่านคอลัมน์ StudentID..Semester เฉพาะแถวของห้อง (รวมช่วงที่ใกล้กัน)
+  const t2 = Date.now();
+  const kNames = ["StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester"];
+  const kIdx = kNames.map((n) => colIndex[n]);
+  const cMin = Math.min.apply(null, kIdx);
+  const cMax = Math.max.apply(null, kIdx);
+  const runs = groupConsecutiveRows(classRows);
+  const blocks = [];
+  runs.forEach((run) => {
+    const lb = blocks[blocks.length - 1];
+    if (lb && run[0] - lb.end - 1 <= SCORE_INDEX_MERGE_GAP) {
+      if (run[1] > lb.end) lb.end = run[1];
+      lb.runs.push(run);
+    } else {
+      blocks.push({ start: run[0], end: run[1], runs: [run] });
+    }
+  });
+  const probeMatched = [];
+  blocks.forEach((b) => {
+    const vals = sheet.getRange(b.start, cMin + 1, b.end - b.start + 1, cMax - cMin + 1).getValues();
+    b.runs.forEach((run) => {
+      for (let r = run[0]; r <= run[1]; r++) {
+        const row = vals[r - b.start];
+        if (
+          String(row[colIndex.ClassID - cMin]) === wantClass &&
+          String(row[colIndex.SubjectID - cMin]) === wantSubject &&
+          String(row[colIndex.AcademicYearID - cMin]) === wantYear &&
+          String(row[colIndex.Semester - cMin]) === wantSem &&
+          activeIds[String(row[colIndex.StudentID - cMin])] === true
+        ) {
+          probeMatched.push(r);
+        }
+      }
+    });
+  });
+  perfMark("probe.readClassRows(" + runs.length + "runs/" + blocks.length + "reads)", t2);
+  const same =
+    probeMatched.length === trueMatchedRows.length && probeMatched.every((r, i) => r === trueMatchedRows[i]);
+  perfMark("probe.rowsMatch=" + (same ? "OK" : "DIFF(" + probeMatched.length + "vs" + trueMatchedRows.length + ")"), Date.now());
+
+  // 3) เลข ScoreID สูงสุด: เดาจากแถวสุดท้าย แล้วตรวจด้วย TextFinder แบบ regex ว่าไม่มีเลขที่สูงกว่าอยู่จริง
+  const t3 = Date.now();
+  const lastId = String(keyBlock[keyBlock.length - 1][kScoreId] || "");
+  const m = /^SCR(\d+)$/.exec(lastId);
+  const guessMax = m ? Number(m[1]) : -1;
+  let higherExists = null;
+  if (guessMax >= 0) {
+    // ตรวจเลข guessMax+1 .. guessMax+50 ว่าไม่มีอยู่ในคอลัมน์ ScoreID
+    const cands = [];
+    for (let i = 1; i <= 50; i++) cands.push(String(guessMax + i).padStart(6, "0"));
+    const hit = sheet
+      .getRange(2, colIndex.ScoreID + 1, lastRow - 1, 1)
+      .createTextFinder("^SCR(" + cands.join("|") + ")$")
+      .useRegularExpression(true)
+      .findNext();
+    higherExists = hit !== null;
+  }
+  perfMark("probe.maxId(guess=" + guessMax + ",true=" + trueMaxScoreNum + ",higherFound=" + higherExists + ")", t3);
+}
 
 /**
  * รวมเลขแถวที่เรียงจากน้อยไปมากให้เป็นช่วงที่ติดกัน เช่น [5,6,7,10] -> [[5,7],[10,10]] (12 ธ.ค. 2569)
