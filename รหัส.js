@@ -219,6 +219,7 @@ function doPost(e) {
   // จับเวลาทุกคำขอ แสดงใน Apps Script > การเรียกใช้ (Executions) เพื่อหาว่าคำขอไหนช้า — 12 ธ.ค. 2569
   const perfStart = Date.now();
   PERF_MARKS = {};
+  REQUEST_JSON_MEMO = {}; // เริ่มว่างทุกคำขอ ไม่ค้างข้ามคำขอ
   let perfAction = "";
   let perfUser = "";
 
@@ -682,12 +683,22 @@ function endSheetMemo() {
 function getCachedSheetData(sheetName, ttlSeconds) {
   if (SHEET_MEMO && SHEET_MEMO[sheetName]) return SHEET_MEMO[sheetName];
 
+  // 12 ธ.ค. 2569: จำข้อความ JSON ไว้ภายในคำขอเดียว (คืนค่าเป็นสำเนาใหม่ทุกครั้งด้วย JSON.parse ผู้เรียกแก้ไขได้ไม่กระทบกัน)
+  // ลดการดึงแคช/อ่านชีตซ้ำเมื่อฟังก์ชันเดิมถูกเรียกหลายรอบในคำขอเดียว (เช่น ข้อมูลรายบุคคลเรียก GradeSubComponents 64 รอบ)
+  if (REQUEST_JSON_MEMO && REQUEST_JSON_MEMO[sheetName]) {
+    const memo = REQUEST_JSON_MEMO[sheetName];
+    const fromMemo = memo.big ? parseBigSheetJson(memo.text) : JSON.parse(memo.text);
+    if (SHEET_MEMO) SHEET_MEMO[sheetName] = fromMemo;
+    return fromMemo;
+  }
+
   const cache = CacheService.getScriptCache();
   const key = "sheetcache_" + sheetName;
   const cached = cache.get(key);
   if (cached) {
     try {
       const parsed = JSON.parse(cached);
+      if (REQUEST_JSON_MEMO) REQUEST_JSON_MEMO[sheetName] = { text: cached, big: false };
       if (SHEET_MEMO) SHEET_MEMO[sheetName] = parsed;
       return parsed;
     } catch (err) {
@@ -695,19 +706,109 @@ function getCachedSheetData(sheetName, ttlSeconds) {
     }
   }
 
+  // ชีตที่ใหญ่เกิน 100KB: เก็บแบบบีบอัด (gzip) แบ่งเป็นหลายก้อน — 12 ธ.ค. 2569
+  const bigText = readBigSheetCache(cache, key);
+  if (bigText) {
+    try {
+      const parsedBig = parseBigSheetJson(bigText);
+      if (REQUEST_JSON_MEMO) REQUEST_JSON_MEMO[sheetName] = { text: bigText, big: true };
+      if (SHEET_MEMO) SHEET_MEMO[sheetName] = parsedBig;
+      return parsedBig;
+    } catch (err) {
+      // แคชเสีย ข้ามไปอ่านจากชีตจริงแทน
+    }
+  }
+
   const data = getSheetData(sheetName);
-  try {
-    cache.put(key, JSON.stringify(data), ttlSeconds);
-  } catch (err) {
-    // ข้อมูลอาจใหญ่เกิน 100KB ต่อ cache key ข้ามการแคชได้ ไม่กระทบการทำงานหลัก
+  const json = JSON.stringify(data);
+  let stored = false;
+  if (json.length < 95000) {
+    try {
+      cache.put(key, json, ttlSeconds);
+      stored = true;
+      if (REQUEST_JSON_MEMO) REQUEST_JSON_MEMO[sheetName] = { text: json, big: false };
+    } catch (err) {
+      // ข้อมูลอาจใหญ่เกิน 100KB ต่อ cache key ข้ามไปเก็บแบบบีบอัดด้านล่าง
+    }
+  }
+  if (!stored) {
+    try {
+      const bigJson = stringifyBigSheetJson(data);
+      writeBigSheetCache(cache, key, bigJson, ttlSeconds);
+      if (REQUEST_JSON_MEMO) REQUEST_JSON_MEMO[sheetName] = { text: bigJson, big: true };
+    } catch (err) {
+      // เก็บแคชไม่ได้ ไม่กระทบการทำงานหลัก (ครั้งหน้าอ่านจากชีตจริงเหมือนเดิม)
+    }
   }
   if (SHEET_MEMO) SHEET_MEMO[sheetName] = data;
   return data;
 }
 
+// ===== แคชชีตขนาดใหญ่แบบบีบอัด (12 ธ.ค. 2569) =====
+// เก็บ JSON ที่คงชนิดวันที่ (Date) ไว้ครบ เพื่อให้ได้ค่าแบบเดียวกับการอ่านชีตจริงทุกประการ
+// โครงสร้าง: key + "_big" = "<รหัสชุด>|<จำนวนก้อน>", key + "_big_<รหัสชุด>_<ลำดับ>" = ข้อความ base64 ของ gzip
+let REQUEST_JSON_MEMO = null;
+const BIG_CACHE_CHUNK_CHARS = 90000;
+
+function stringifyBigSheetJson(data) {
+  return JSON.stringify(data, function (k, v) {
+    const raw = this[k];
+    if (raw instanceof Date) return { __wsd: raw.getTime() };
+    return v;
+  });
+}
+
+function parseBigSheetJson(text) {
+  return JSON.parse(text, function (k, v) {
+    if (v && typeof v === "object" && !Array.isArray(v) && typeof v.__wsd === "number" && Object.keys(v).length === 1) {
+      return new Date(v.__wsd);
+    }
+    return v;
+  });
+}
+
+function writeBigSheetCache(cache, key, text, ttlSeconds) {
+  const gz = Utilities.gzip(Utilities.newBlob(text, "application/json"));
+  const b64 = Utilities.base64Encode(gz.getBytes());
+  const setId = Utilities.getUuid().slice(0, 8);
+  const entries = {};
+  let n = 0;
+  for (let i = 0; i < b64.length; i += BIG_CACHE_CHUNK_CHARS) {
+    entries[key + "_big_" + setId + "_" + n] = b64.slice(i, i + BIG_CACHE_CHUNK_CHARS);
+    n++;
+  }
+  cache.putAll(entries, ttlSeconds);
+  cache.put(key + "_big", setId + "|" + n, ttlSeconds); // เขียนหัวชุดทีหลังสุด ผู้อ่านจึงไม่เจอชุดที่ยังเขียนไม่ครบ
+}
+
+function readBigSheetCache(cache, key) {
+  try {
+    const head = cache.get(key + "_big");
+    if (!head) return null;
+    const parts = head.split("|");
+    const setId = parts[0];
+    const n = Number(parts[1]);
+    if (!setId || !(n > 0)) return null;
+    const keys = [];
+    for (let i = 0; i < n; i++) keys.push(key + "_big_" + setId + "_" + i);
+    const got = cache.getAll(keys);
+    let b64 = "";
+    for (let i = 0; i < n; i++) {
+      const piece = got[keys[i]];
+      if (!piece) return null; // ก้อนใดหาย/หมดอายุ -> ถือว่าไม่มีแคช
+      b64 += piece;
+    }
+    const bytes = Utilities.base64Decode(b64);
+    return Utilities.ungzip(Utilities.newBlob(bytes, "application/x-gzip")).getDataAsString();
+  } catch (err) {
+    return null;
+  }
+}
+
 function invalidateSheetCache(sheetName) {
-  CacheService.getScriptCache().remove("sheetcache_" + sheetName);
+  CacheService.getScriptCache().removeAll(["sheetcache_" + sheetName, "sheetcache_" + sheetName + "_big"]);
   if (SHEET_MEMO) delete SHEET_MEMO[sheetName];
+  if (REQUEST_JSON_MEMO) delete REQUEST_JSON_MEMO[sheetName];
 }
 
 /**
