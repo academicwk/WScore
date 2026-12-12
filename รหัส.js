@@ -191,6 +191,10 @@ function containsHtmlTag(value, depth) {
  * action ที่อยู่ใน ACTION_ROLES ต้องมีบทบาทตรงตามที่กำหนดเท่านั้นจึงจะเรียกได้
  * (เช่น getStudents/addStudent ต้องเป็น REGISTRAR หรือ ASSISTANT_REGISTRAR เท่านั้น)
  */
+// ไฟล์บันทึกคำขอที่ช้า (แยกจากฐานข้อมูลหลัก) — 12 ธ.ค. 2569 ปิดได้โดยตั้ง PERF_LOG_MIN_MS เป็น Infinity
+const PERF_LOG_SPREADSHEET_ID = "1o4HnJ9NDMvGvm1awyTTOoIK-3vhA5VKoFg_wWvR8QJQ";
+const PERF_LOG_MIN_MS = 5000;
+
 function doPost(e) {
   let result;
   // จับเวลาทุกคำขอ แสดงใน Apps Script > การเรียกใช้ (Executions) เพื่อหาว่าคำขอไหนช้า — 12 ธ.ค. 2569
@@ -446,15 +450,23 @@ function doPost(e) {
   }
 
   try {
+    const perfMs = Date.now() - perfStart;
+    const perfDetail = result && result.perfDetail ? String(result.perfDetail) : "";
+    if (result && result.perfDetail) delete result.perfDetail;
     Logger.log(
-      "[perf] " + perfAction + " " + (Date.now() - perfStart) + " ms" +
+      "[perf] " + perfAction + " " + perfMs + " ms" +
         (perfUser ? " user=" + perfUser : "") +
         (result && result.status !== "success" ? " status=" + result.status : "") +
-        (result && result.perfDetail ? " | " + result.perfDetail : "")
+        (perfDetail ? " | " + perfDetail : "")
     );
-    if (result && result.perfDetail) delete result.perfDetail;
+    // คำขอที่ช้าเกิน PERF_LOG_MIN_MS -> บันทึกลงไฟล์แยก WScore_PerfLog (ไม่ใช่ฐานข้อมูลหลัก) ใช้วิเคราะห์ความเร็ว
+    if (perfMs >= PERF_LOG_MIN_MS) {
+      SpreadsheetApp.openById(PERF_LOG_SPREADSHEET_ID)
+        .getSheets()[0]
+        .appendRow([new Date(), perfAction, perfMs, perfUser, result ? String(result.status || "") : "", perfDetail.slice(0, 2000)]);
+    }
   } catch (logErr) {
-    // การจับเวลาต้องไม่ทำให้คำขอล้มเหลว
+    // การจับเวลา/บันทึก log ต้องไม่ทำให้คำขอล้มเหลวเด็ดขาด
   }
 
   return ContentService
