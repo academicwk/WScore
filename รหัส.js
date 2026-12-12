@@ -134,7 +134,9 @@ function handleBatch(body) {
   }
 
   const startedAt = Date.now();
+  const perfItems = []; // เวลาของแต่ละรายการในชุด (ใช้ใน log [perf] ของ doPost)
   const results = calls.map((call) => {
+    const itemStart = Date.now();
     const key = call && call.key !== undefined ? call.key : null;
     const action = call ? call.action : "";
     const fn = BATCH_ALLOWED_ACTIONS[action];
@@ -151,13 +153,16 @@ function handleBatch(body) {
 
     try {
       const subBody = Object.assign({}, call.payload || {}, { action: action, userId: body.userId, token: body.token });
-      return { key: key, result: fn(subBody) };
+      const itemResult = fn(subBody);
+      perfItems.push(action + ":" + (Date.now() - itemStart));
+      return { key: key, result: itemResult };
     } catch (err) {
+      perfItems.push(action + ":" + (Date.now() - itemStart) + "(error)");
       return { key: key, result: { status: "error", message: "เกิดข้อผิดพลาดในระบบ: " + err.message } };
     }
   });
 
-  return { status: "success", data: { results: results } };
+  return { status: "success", data: { results: results }, perfDetail: calls.length + " รายการ " + perfItems.join(", ") };
 }
 
 /**
@@ -188,10 +193,15 @@ function containsHtmlTag(value, depth) {
  */
 function doPost(e) {
   let result;
+  // จับเวลาทุกคำขอ แสดงใน Apps Script > การเรียกใช้ (Executions) เพื่อหาว่าคำขอไหนช้า — 12 ธ.ค. 2569
+  const perfStart = Date.now();
+  let perfAction = "";
+  let perfUser = "";
 
   try {
     const body = JSON.parse(e.postData.contents);
     const action = body.action;
+    perfAction = String(action || "");
 
     // กันการฝังแท็ก HTML/สคริปต์ในข้อมูลที่บันทึก (เช่น ชื่อ, ความเห็น) เพราะหน้าเว็บแสดงข้อมูลผ่าน innerHTML — 8 ต.ค. 2569
     if (action !== "login" && containsHtmlTag(body, 0)) {
@@ -215,6 +225,7 @@ function doPost(e) {
           .setMimeType(ContentService.MimeType.JSON);
       }
       body.userId = session.userId;
+      perfUser = String(session.userId || "");
 
       const requiredRoles = ACTION_ROLES[action];
       if (requiredRoles && !hasAnyRole(body.userId, requiredRoles)) {
@@ -432,6 +443,18 @@ function doPost(e) {
     }
   } catch (err) {
     result = { status: "error", message: "เกิดข้อผิดพลาดในระบบ: " + err.message };
+  }
+
+  try {
+    Logger.log(
+      "[perf] " + perfAction + " " + (Date.now() - perfStart) + " ms" +
+        (perfUser ? " user=" + perfUser : "") +
+        (result && result.status !== "success" ? " status=" + result.status : "") +
+        (result && result.perfDetail ? " | " + result.perfDetail : "")
+    );
+    if (result && result.perfDetail) delete result.perfDetail;
+  } catch (logErr) {
+    // การจับเวลาต้องไม่ทำให้คำขอล้มเหลว
   }
 
   return ContentService
