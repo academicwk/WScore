@@ -5526,34 +5526,102 @@ function handleSaveStudentScores(body) {
       };
     }
 
+    // 12 ธ.ค. 2569: เลิกอ่าน StudentScores ทั้งชีต (ทุกคอลัมน์) ทุกครั้งที่บันทึก — ชีตมี >120,000 แถว
+    // 1) อ่านเฉพาะคอลัมน์ที่ใช้กรอง (ScoreID..Semester) ครั้งเดียว เพื่อหาแถวของห้อง/วิชา/ปี/ภาคนี้ + เลข ScoreID สูงสุด
+    // 2) อ่านคอลัมน์ ComponentID/SubComponentID/Score เฉพาะแถวที่ตรง (อ่านเป็นช่วงแถวที่ติดกัน)
+    // 3) เขียนคะแนนที่เปลี่ยน/ลบแถว เป็นช่วงแถวที่ติดกัน แทนการเรียกทีละแถว
+    const tStart = Date.now();
     const sheet = SS.getSheetByName("StudentScores");
-    const data = sheet.getDataRange().getValues();
-    const headers = data[0];
+    const lastCol = sheet.getLastColumn();
+    const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
 
     const colIndex = {};
     headers.forEach((h, i) => (colIndex[h] = i));
+    const requiredCols = ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID", "Score"];
+    for (let i = 0; i < requiredCols.length; i++) {
+      if (colIndex[requiredCols[i]] === undefined) throw new Error("ไม่พบคอลัมน์ " + requiredCols[i] + " ในชีต StudentScores");
+    }
+
+    const lastRow = sheet.getLastRow();
+    const dataRowCount = Math.max(lastRow - 1, 0);
+
+    // --- 1) คอลัมน์กรอง (อ่านเป็นก้อนเดียวที่ครอบคอลัมน์ที่ต้องใช้) ---
+    const keyNames = ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester"];
+    const keyIdx = keyNames.map((n) => colIndex[n]);
+    const kMin = Math.min.apply(null, keyIdx);
+    const kMax = Math.max.apply(null, keyIdx);
+    const keyBlock = dataRowCount > 0 ? sheet.getRange(2, kMin + 1, dataRowCount, kMax - kMin + 1).getValues() : [];
+    const kScoreId = colIndex.ScoreID - kMin;
+    const kStudent = colIndex.StudentID - kMin;
+    const kClass = colIndex.ClassID - kMin;
+    const kSubject = colIndex.SubjectID - kMin;
+    const kYear = colIndex.AcademicYearID - kMin;
+    const kSem = colIndex.Semester - kMin;
+
+    const wantClass = String(classId);
+    const wantSubject = String(subjectId);
+    const wantYear = String(academicYearId);
+    const wantSem = String(semester);
+
+    let maxScoreNum = 0;
+    const matchedRows = []; // เลขแถวจริงในชีต (1-based รวม header) เรียงจากน้อยไปมาก
+    for (let r = 0; r < keyBlock.length; r++) {
+      const row = keyBlock[r];
+      const m = /^SCR(\d+)$/.exec(String(row[kScoreId] || ""));
+      if (m) {
+        const n = Number(m[1]);
+        if (n > maxScoreNum) maxScoreNum = n;
+      }
+      // ข้ามแถวคะแนนของนักเรียนที่ไม่ได้ "กำลังศึกษา": หน้ากรอกไม่ส่งคะแนนของคนเหล่านี้มา ถ้าไม่ข้ามจะถูกลบทิ้งผิดๆ ในขั้นตอนลบด้านล่าง
+      if (
+        String(row[kClass]) === wantClass &&
+        String(row[kSubject]) === wantSubject &&
+        String(row[kYear]) === wantYear &&
+        String(row[kSem]) === wantSem &&
+        activeIdsForScores[String(row[kStudent])] === true
+      ) {
+        matchedRows.push(r + 2);
+      }
+    }
+    const tKeys = Date.now();
+
+    // --- 2) คอลัมน์รายละเอียด เฉพาะแถวที่ตรง ---
+    const detailIdx = [colIndex.ComponentID, colIndex.SubComponentID, colIndex.Score];
+    const dMin = Math.min.apply(null, detailIdx);
+    const dMax = Math.max.apply(null, detailIdx);
+    const dComp = colIndex.ComponentID - dMin;
+    const dSub = colIndex.SubComponentID - dMin;
+    const dScore = colIndex.Score - dMin;
+    const detailByRow = {}; // เลขแถว -> แถวค่าของคอลัมน์ dMin..dMax
+
+    const matchedRuns = groupConsecutiveRows(matchedRows);
+    if (matchedRuns.length > 60) {
+      // กระจัดกระจายมาก อ่านก้อนเดียวตั้งแต่แถวแรกถึงแถวสุดท้ายที่ตรง (เรียก API ครั้งเดียว)
+      const first = matchedRows[0];
+      const last = matchedRows[matchedRows.length - 1];
+      const block = sheet.getRange(first, dMin + 1, last - first + 1, dMax - dMin + 1).getValues();
+      matchedRows.forEach((rowNum) => (detailByRow[rowNum] = block[rowNum - first]));
+    } else {
+      matchedRuns.forEach((run) => {
+        const block = sheet.getRange(run[0], dMin + 1, run[1] - run[0] + 1, dMax - dMin + 1).getValues();
+        for (let i = 0; i < block.length; i++) detailByRow[run[0] + i] = block[i];
+      });
+    }
 
     // เก็บ key ของแถวเดิมที่อยู่ใน scope นี้ (ห้อง/วิชา/ปี/ภาคเรียนเดียวกัน) -> เลขแถวจริงในชีท
     const existingMap = {};
-    for (let r = 1; r < data.length; r++) {
-      const row = data[r];
-      // ข้ามแถวคะแนนของนักเรียนที่ไม่ได้ "กำลังศึกษา": หน้ากรอกไม่ส่งคะแนนของคนเหล่านี้มา ถ้าไม่ข้ามจะถูกลบทิ้งผิดๆ ในขั้นตอนลบด้านล่าง
-      if (
-        activeIdsForScores[String(row[colIndex.StudentID])] === true &&
-        String(row[colIndex.ClassID]) === String(classId) &&
-        String(row[colIndex.SubjectID]) === String(subjectId) &&
-        String(row[colIndex.AcademicYearID]) === String(academicYearId) &&
-        String(row[colIndex.Semester]) === String(semester)
-      ) {
-        const key = row[colIndex.StudentID] + "|" + row[colIndex.ComponentID] + "|" + (row[colIndex.SubComponentID] || "");
-        existingMap[key] = r + 1; // เลขแถวจริง (1-based รวม header)
-      }
-    }
+    matchedRows.forEach((rowNum) => {
+      const d = detailByRow[rowNum];
+      const studentId = keyBlock[rowNum - 2][kStudent];
+      const key = studentId + "|" + d[dComp] + "|" + (d[dSub] || "");
+      existingMap[key] = rowNum;
+    });
+    const tDetail = Date.now();
 
     const validScores = scores.filter((s) => s.score !== "" && s.score !== null && s.score !== undefined);
     const incomingKeys = {};
     const rowsToAppend = [];
-    const updatedRows = []; // { row, score } เฉพาะแถวที่ค่าคะแนนเปลี่ยนจริงเท่านั้น
+    const newScoreByRow = {}; // เฉพาะแถวที่ค่าคะแนนเปลี่ยนจริงเท่านั้น
     const scoreColNum = colIndex.Score + 1;
 
     validScores.forEach((s) => {
@@ -5563,37 +5631,37 @@ function handleSaveStudentScores(body) {
       if (existingMap[key]) {
         const rowNum = existingMap[key];
         const newScore = Number(s.score);
-        if (Number(data[rowNum - 1][colIndex.Score]) !== newScore) {
-          updatedRows.push({ row: rowNum, score: newScore });
+        if (Number(detailByRow[rowNum][dScore]) !== newScore) {
+          newScoreByRow[rowNum] = newScore;
         }
       } else {
         rowsToAppend.push(s);
       }
     });
 
-    // เขียนกลับเฉพาะ "แถวที่คะแนนเปลี่ยนจริง" เท่านั้น (ไม่ rewrite ทั้งชีต StudentScores ทั้งเล่มเหมือนเดิม)
-    // เดิมเขียนทับทั้งชีตทุกครั้งที่บันทึก ทำให้ยิ่งชีตใหญ่ขึ้นเรื่อยๆ ตลอดปีการศึกษา เวลาที่ถือ lock ต่อครั้งก็นานขึ้นตามไปด้วย
-    // ส่งผลให้ตอนครูหลายสิบคนบันทึกคะแนนพร้อมกัน (เช่น ใกล้ปิดเทอม) ต้องรอคิวนานขึ้นเรื่อยๆ — ปรับให้แก้เฉพาะแถวของวิชา/ห้องที่กำลังบันทึกจริงๆ
-    // เพื่อให้เวลาถือ lock ต่อครั้งขึ้นอยู่กับ "จำนวนคะแนนที่บันทึกในครั้งนี้" (คงที่ต่อห้อง) ไม่ใช่ขนาดของชีตทั้งเล่ม — 5 ต.ค. 2569
-    updatedRows.forEach((u) => sheet.getRange(u.row, scoreColNum).setValue(u.score));
+    // --- 3) เขียนกลับเฉพาะ "แถวที่คะแนนเปลี่ยนจริง" โดยรวมแถวที่ติดกันเป็นช่วงเดียว (setValues ครั้งเดียวต่อช่วง) ---
+    const changedRows = Object.keys(newScoreByRow)
+      .map(Number)
+      .sort((a, b) => a - b);
+    groupConsecutiveRows(changedRows).forEach((run) => {
+      const values = [];
+      for (let r = run[0]; r <= run[1]; r++) values.push([newScoreByRow[r]]);
+      sheet.getRange(run[0], scoreColNum, values.length, 1).setValues(values);
+    });
 
-    // แถวเดิมที่ไม่มีคะแนนส่งมาแล้ว (ครูลบคะแนนออก) -> ลบทิ้งเฉพาะแถวที่จำเป็นจริงๆ
+    // แถวเดิมที่ไม่มีคะแนนส่งมาแล้ว (ครูลบคะแนนออก) -> ลบทิ้ง โดยลบเป็นช่วงจากล่างขึ้นบน (เลขแถวด้านบนจึงไม่เลื่อน)
     const rowsToDelete = Object.keys(existingMap)
       .filter((key) => !incomingKeys[key])
       .map((key) => existingMap[key])
-      .sort((a, b) => b - a);
-    rowsToDelete.forEach((rowNum) => sheet.deleteRow(rowNum));
+      .sort((a, b) => a - b);
+    groupConsecutiveRows(rowsToDelete)
+      .reverse()
+      .forEach((run) => sheet.deleteRows(run[0], run[1] - run[0] + 1));
 
-    // เพิ่มแถวใหม่ (คะแนนที่ยังไม่เคยมีมาก่อน)
+    // เพิ่มแถวใหม่ (คะแนนที่ยังไม่เคยมีมาก่อน) — เลข ScoreID ต่อจากเลขสูงสุดที่อ่านไว้ในขั้นที่ 1
     if (rowsToAppend.length > 0) {
-      const allScoreIds = getSheetColumnsData("StudentScores", ["ScoreID"]);
-      const maxNum = allScoreIds.reduce((max, sc) => {
-        const match = String(sc.ScoreID || "").match(/^SCR(\d+)$/);
-        return match ? Math.max(max, Number(match[1])) : max;
-      }, 0);
-
       const newRows = rowsToAppend.map((s, i) => [
-        "SCR" + String(maxNum + i + 1).padStart(6, "0"),
+        "SCR" + String(maxScoreNum + i + 1).padStart(6, "0"),
         s.studentId,
         classId,
         subjectId,
@@ -5604,9 +5672,15 @@ function handleSaveStudentScores(body) {
         Number(s.score),
       ]);
 
-      const lastRow = sheet.getLastRow();
-      sheet.getRange(lastRow + 1, 1, newRows.length, 9).setValues(newRows);
+      const appendAt = sheet.getLastRow();
+      sheet.getRange(appendAt + 1, 1, newRows.length, 9).setValues(newRows);
     }
+
+    Logger.log(
+      "บันทึกคะแนน: ชีต " + dataRowCount + " แถว, ตรง " + matchedRows.length + " แถว (" + matchedRuns.length + " ช่วง), แก้ " +
+        changedRows.length + ", ลบ " + rowsToDelete.length + ", เพิ่ม " + rowsToAppend.length +
+        " | อ่านคอลัมน์กรอง " + (tKeys - tStart) + " ms, อ่านรายละเอียด " + (tDetail - tKeys) + " ms, เขียน " + (Date.now() - tDetail) + " ms"
+    );
 
     return { status: "success" };
   } finally {
@@ -5614,6 +5688,27 @@ function handleSaveStudentScores(body) {
   }
 }
 
+
+/**
+ * รวมเลขแถวที่เรียงจากน้อยไปมากให้เป็นช่วงที่ติดกัน เช่น [5,6,7,10] -> [[5,7],[10,10]] (12 ธ.ค. 2569)
+ */
+function groupConsecutiveRows(sortedRows) {
+  const runs = [];
+  if (!sortedRows || sortedRows.length === 0) return runs;
+  let start = sortedRows[0];
+  let prev = start;
+  for (let i = 1; i < sortedRows.length; i++) {
+    if (sortedRows[i] === prev + 1) {
+      prev = sortedRows[i];
+    } else {
+      runs.push([start, prev]);
+      start = sortedRows[i];
+      prev = start;
+    }
+  }
+  runs.push([start, prev]);
+  return runs;
+}
 
 // ===== ตัดสินผลการเรียน (Finalize Grades) =====
 
