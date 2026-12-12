@@ -541,11 +541,17 @@ function getStudentScoresWhere(criteria, countOnly) {
 
   const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
   const keys = Object.keys(criteria);
-  const keyCols = keys.map((k) => {
+  const keyIdx = keys.map((k) => {
     const idx = headers.indexOf(k);
     if (idx === -1) throw new Error("ไม่พบคอลัมน์ " + k + " ในชีต StudentScores");
-    return sheet.getRange(2, idx + 1, lastRow - 1, 1).getValues();
+    return idx;
   });
+  // 12 ธ.ค. 2569: อ่านคอลัมน์ที่ใช้กรองเป็น "ช่วงเดียว" ครั้งเดียว (เดิมอ่านแยกทีละคอลัมน์ วัดจริงใช้ ~10 วินาที/คอลัมน์
+  // เพราะชีตใหญ่ ต้นทุนอยู่ที่จำนวนแถว ไม่ใช่จำนวนคอลัมน์)
+  const kMin = Math.min.apply(null, keyIdx);
+  const kMax = Math.max.apply(null, keyIdx);
+  const keyBlock = sheet.getRange(2, kMin + 1, lastRow - 1, kMax - kMin + 1).getValues();
+  const keyOffsets = keyIdx.map((idx) => idx - kMin);
   perfMark("scoresWhere.cols(" + keys.join("+") + ")", perfT);
   const perfT2 = Date.now();
 
@@ -553,8 +559,9 @@ function getStudentScoresWhere(criteria, countOnly) {
   const matchedRows = []; // เลขแถวจริงในชีต
   for (let r = 0; r < lastRow - 1; r++) {
     let ok = true;
+    const blockRow = keyBlock[r];
     for (let c = 0; c < keys.length; c++) {
-      if (String(keyCols[c][r][0]) !== wanted[c]) {
+      if (String(blockRow[keyOffsets[c]]) !== wanted[c]) {
         ok = false;
         break;
       }
@@ -625,19 +632,25 @@ function getSheetColumnsData(sheetName, columnNames) {
   if (lastRow < 2 || lastCol < 1) return [];
 
   const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
-  const cols = columnNames.map((name) => {
+  const colIdx = columnNames.map((name) => {
     const idx = headers.indexOf(name);
     if (idx === -1) throw new Error("ไม่พบคอลัมน์ " + name + " ในชีต " + sheetName);
-    return sheet.getRange(2, idx + 1, lastRow - 1, 1).getValues();
+    return idx;
   });
+  // 12 ธ.ค. 2569: อ่านเป็นช่วงเดียวครั้งเดียว (ครอบคอลัมน์ที่ขอ) แทนการอ่านแยกทีละคอลัมน์
+  const cMin = Math.min.apply(null, colIdx);
+  const cMax = Math.max.apply(null, colIdx);
+  const block = sheet.getRange(2, cMin + 1, lastRow - 1, cMax - cMin + 1).getValues();
+  const offsets = colIdx.map((idx) => idx - cMin);
   perfMark("cols:" + sheetName + "(" + columnNames.length + ")", perfT);
 
   const out = [];
   for (let r = 0; r < lastRow - 1; r++) {
     const obj = {};
     let hasValue = false;
+    const blockRow = block[r];
     for (let c = 0; c < columnNames.length; c++) {
-      const v = cols[c][r][0];
+      const v = blockRow[offsets[c]];
       obj[columnNames[c]] = v;
       if (v !== "" && v !== null) hasValue = true;
     }
