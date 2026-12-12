@@ -1,0 +1,5 @@
+# ส่งเข้า Apps Script เฉพาะไฟล์ .js ที่ระดับบนสุดของ repo (ไฟล์จาก clasp pull) + appsscript.json
+# หน้าเว็บ HTML และ assets/ อยู่บน Vercel ไม่ส่งเข้า Apps Script
+**/**
+!*.js
+!appsscript.json
