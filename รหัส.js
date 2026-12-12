@@ -220,6 +220,7 @@ function doPost(e) {
   const perfStart = Date.now();
   PERF_MARKS = {};
   REQUEST_JSON_MEMO = {}; // เริ่มว่างทุกคำขอ ไม่ค้างข้ามคำขอ
+  SCORE_INDEX_ALLOWED = false; // เปิดเฉพาะ action อ่านอย่างเดียวที่อนุญาต (ตั้งด้านล่างหลังรู้ชื่อ action)
   let perfAction = "";
   let perfUser = "";
 
@@ -227,6 +228,7 @@ function doPost(e) {
     const body = JSON.parse(e.postData.contents);
     const action = body.action;
     perfAction = String(action || "");
+    SCORE_INDEX_ALLOWED = SCORE_INDEX_ACTIONS[action] === true;
 
     // กันการฝังแท็ก HTML/สคริปต์ในข้อมูลที่บันทึก (เช่น ชื่อ, ความเห็น) เพราะหน้าเว็บแสดงข้อมูลผ่าน innerHTML — 8 ต.ค. 2569
     if (action !== "login" && containsHtmlTag(body, 0)) {
@@ -547,6 +549,14 @@ function getStudentScoresWhere(criteria, countOnly) {
     if (idx === -1) throw new Error("ไม่พบคอลัมน์ " + k + " ในชีต StudentScores");
     return idx;
   });
+
+  // 12 ธ.ค. 2569: ใช้ "สารบัญแถวคะแนน" เฉพาะคำขออ่านอย่างเดียวที่อนุญาต (SCORE_INDEX_ACTIONS) และไม่ใช่การนับ
+  // คำขอที่มีการเขียน/ตัดสินผล/นับเพื่อกันการลบ จะไม่ผ่านทางนี้เลย (ใช้วิธีอ่านสดด้านล่างเหมือนเดิม)
+  if (!countOnly && SCORE_INDEX_ALLOWED) {
+    const viaIndex = tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys);
+    if (viaIndex) return viaIndex;
+  }
+
   // 12 ธ.ค. 2569: อ่านคอลัมน์ที่ใช้กรองเป็น "ช่วงเดียว" ครั้งเดียว (เดิมอ่านแยกทีละคอลัมน์ วัดจริงใช้ ~10 วินาที/คอลัมน์
   // เพราะชีตใหญ่ ต้นทุนอยู่ที่จำนวนแถว ไม่ใช่จำนวนคอลัมน์)
   const kMin = Math.min.apply(null, keyIdx);
@@ -618,6 +628,161 @@ function getStudentScoresWhere(criteria, countOnly) {
   });
   perfMark("scoresWhere.rows(" + runs.length + "runs)", perfT3);
   return out;
+}
+
+// ===== สารบัญแถวคะแนน (Score Row Index) — 12 ธ.ค. 2569 =====
+// จดว่าแถวคะแนนของแต่ละ ห้อง|วิชา|ปี|ภาค อยู่แถวไหนของชีต StudentScores เก็บในแคชแบบบีบอัด
+// ความปลอดภัย:
+//  1) ใช้เฉพาะคำขออ่านอย่างเดียวใน SCORE_INDEX_ACTIONS (บันทึก/ส่งผล/ถอนผล/นับก่อนลบ ไม่ใช้สารบัญ)
+//  2) สารบัญผูกกับ "รหัสรุ่นคะแนน" (ss_ver) ที่เปลี่ยนทุกครั้งที่ระบบเพิ่ม/ลบแถวคะแนน และผูกกับจำนวนแถวของชีต
+//  3) ทุกแถวที่อ่านผ่านสารบัญถูกตรวจซ้ำว่า ห้อง/วิชา/ปี/ภาค ตรงจริง ถ้าไม่ตรงแม้แถวเดียว ทิ้งสารบัญแล้วอ่านแบบเดิม
+//  4) สารบัญหมดอายุใน SCORE_INDEX_TTL วินาที (กันกรณีมีคนแก้รหัสในชีตด้วยมือ)
+let SCORE_INDEX_ALLOWED = false;
+const SCORE_INDEX_ACTIONS = {
+  getGradeEntryPageData: true,
+  getFinalizePageData: true,
+  getTeacherProgressDetail: true,
+  generateSubjectReport: true,
+  batch: true,
+};
+const SCORE_INDEX_TTL = 600;
+const SCORE_INDEX_CACHE_KEY = "ss_index";
+const SCORE_INDEX_KEY_COLS = ["ClassID", "SubjectID", "AcademicYearID", "Semester"];
+
+function getScoresVersion(cache) {
+  let v = cache.get("ss_ver");
+  if (!v) {
+    v = Utilities.getUuid();
+    cache.put("ss_ver", v, 21600);
+  }
+  return v;
+}
+
+// เรียกทุกครั้งหลังมีการ "เพิ่มหรือลบแถว" ในชีต StudentScores (ทำให้สารบัญเดิมใช้ไม่ได้ทันที)
+function bumpScoresVersion() {
+  try {
+    CacheService.getScriptCache().put("ss_ver", Utilities.getUuid(), 21600);
+  } catch (err) {
+    // ถ้าล้มเหลว สารบัญยังถูกตรวจด้วยจำนวนแถว + ตรวจซ้ำทุกแถว + หมดอายุเอง
+  }
+}
+
+function buildScoreIndexMap(keyBlock, offsets) {
+  const map = {};
+  const last = {}; // key -> run ล่าสุด
+  for (let r = 0; r < keyBlock.length; r++) {
+    const row = keyBlock[r];
+    const key =
+      String(row[offsets[0]]) + "|" + String(row[offsets[1]]) + "|" + String(row[offsets[2]]) + "|" + String(row[offsets[3]]);
+    const rowNum = r + 2;
+    const run = last[key];
+    if (run && run[1] === rowNum - 1) {
+      run[1] = rowNum;
+    } else {
+      const newRun = [rowNum, rowNum];
+      (map[key] || (map[key] = [])).push(newRun);
+      last[key] = newRun;
+    }
+  }
+  return map;
+}
+
+function getScoreIndex(sheet, headers, lastRow) {
+  const cache = CacheService.getScriptCache();
+  const ver = getScoresVersion(cache); // อ่านรุ่นก่อนอ่านข้อมูลเสมอ (ถ้ามีการเขียนระหว่างสร้าง สารบัญนี้จะถูกมองว่าเก่า)
+  const text = readBigSheetCache(cache, SCORE_INDEX_CACHE_KEY);
+  if (text) {
+    try {
+      const idx = JSON.parse(text);
+      if (idx && idx.ver === ver && idx.lastRow === lastRow && idx.map) return { idx: idx, built: false };
+    } catch (err) {
+      // สารบัญเสีย สร้างใหม่
+    }
+  }
+  const colIdx = SCORE_INDEX_KEY_COLS.map((name) => headers.indexOf(name));
+  if (colIdx.some((i) => i === -1)) return null;
+  const cMin = Math.min.apply(null, colIdx);
+  const cMax = Math.max.apply(null, colIdx);
+  const keyBlock = sheet.getRange(2, cMin + 1, lastRow - 1, cMax - cMin + 1).getValues();
+  const idx = { ver: ver, lastRow: lastRow, map: buildScoreIndexMap(keyBlock, colIdx.map((i) => i - cMin)) };
+  try {
+    writeBigSheetCache(cache, SCORE_INDEX_CACHE_KEY, JSON.stringify(idx), SCORE_INDEX_TTL);
+  } catch (err) {
+    // เก็บแคชไม่ได้ ใช้สารบัญนี้เฉพาะคำขอนี้
+  }
+  return { idx: idx, built: true };
+}
+
+function tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys) {
+  try {
+    // ใช้ได้เฉพาะเงื่อนไข ห้อง+วิชา+ปี (+ภาค) เท่านั้น
+    const hasSem = keys.indexOf("Semester") !== -1;
+    if (keys.length !== (hasSem ? 4 : 3)) return null;
+    for (let i = 0; i < keys.length; i++) {
+      if (SCORE_INDEX_KEY_COLS.indexOf(keys[i]) === -1) return null;
+    }
+    const perfT = Date.now();
+    const got = getScoreIndex(sheet, headers, lastRow);
+    if (!got) return null;
+    perfMark(got.built ? "scoresIndex.build" : "scoresIndex.hit", perfT);
+
+    const prefix = String(criteria.ClassID) + "|" + String(criteria.SubjectID) + "|" + String(criteria.AcademicYearID) + "|";
+    let runs = [];
+    if (hasSem) {
+      runs = (got.idx.map[prefix + String(criteria.Semester)] || []).slice();
+    } else {
+      Object.keys(got.idx.map).forEach((k) => {
+        if (k.indexOf(prefix) === 0 && k.slice(prefix.length).indexOf("|") === -1) runs = runs.concat(got.idx.map[k]);
+      });
+    }
+    if (runs.length === 0) return [];
+    runs.sort((a, b) => a[0] - b[0]);
+
+    const perfT2 = Date.now();
+    const rows = [];
+    if (runs.length > 60) {
+      const first = runs[0][0];
+      const last = runs[runs.length - 1][1];
+      const block = sheet.getRange(first, 1, last - first + 1, lastCol).getValues();
+      runs.forEach((run) => {
+        for (let r = run[0]; r <= run[1]; r++) rows.push(block[r - first]);
+      });
+    } else {
+      runs.forEach((run) => {
+        sheet
+          .getRange(run[0], 1, run[1] - run[0] + 1, lastCol)
+          .getValues()
+          .forEach((row) => rows.push(row));
+      });
+    }
+
+    // ตรวจซ้ำทุกแถว: ต้องตรงเงื่อนไขทุกคอลัมน์ ไม่เช่นนั้นถือว่าสารบัญเก่า -> ทิ้ง แล้วให้ผู้เรียกอ่านแบบเดิม
+    const checkIdx = keys.map((k) => headers.indexOf(k));
+    const wanted = keys.map((k) => String(criteria[k]));
+    for (let i = 0; i < rows.length; i++) {
+      for (let c = 0; c < checkIdx.length; c++) {
+        if (String(rows[i][checkIdx[c]]) !== wanted[c]) {
+          try {
+            CacheService.getScriptCache().remove(SCORE_INDEX_CACHE_KEY + "_big");
+          } catch (e) {
+            // ไม่เป็นไร
+          }
+          perfMark("scoresIndex.mismatch", perfT2);
+          return null;
+        }
+      }
+    }
+
+    const out = rows.map((row) => {
+      const obj = {};
+      headers.forEach((h, i) => (obj[h] = row[i]));
+      return obj;
+    });
+    perfMark("scoresIndex.rows(" + runs.length + "runs)", perfT2);
+    return out;
+  } catch (err) {
+    return null; // มีอะไรผิดปกติ ใช้วิธีเดิม
+  }
 }
 
 /**
@@ -5533,7 +5698,10 @@ function handleDeleteGradeSubComponent(body) {
     for (let r = 1; r < scoreData.length; r++) {
       if (String(scoreData[r][scoreSubCol]).trim() === String(subComponentId).trim()) scoreRowsToDelete.push(r + 1);
     }
-    if (scoreRowsToDelete.length > 0) deleteSheetRowsDescending(scoreSheet, scoreRowsToDelete);
+    if (scoreRowsToDelete.length > 0) {
+      deleteSheetRowsDescending(scoreSheet, scoreRowsToDelete);
+      bumpScoresVersion(); // แถวคะแนนถูกลบ สารบัญแถวคะแนนเดิมใช้ไม่ได้
+    }
 
     subSheet.deleteRow(targetRow);
 
@@ -5844,6 +6012,9 @@ function handleSaveStudentScores(body) {
       .reverse()
       .forEach((run) => sheet.deleteRows(run[0], run[1] - run[0] + 1));
 
+    // ลบแถวแล้ว -> ตำแหน่งแถวเลื่อน สารบัญแถวคะแนนเดิมใช้ไม่ได้
+    if (rowsToDelete.length > 0) bumpScoresVersion();
+
     // เพิ่มแถวใหม่ (คะแนนที่ยังไม่เคยมีมาก่อน) — เลข ScoreID ต่อจากเลขสูงสุดที่อ่านไว้ในขั้นที่ 1
     if (rowsToAppend.length > 0) {
       const newRows = rowsToAppend.map((s, i) => [
@@ -5860,6 +6031,7 @@ function handleSaveStudentScores(body) {
 
       const appendAt = sheet.getLastRow();
       sheet.getRange(appendAt + 1, 1, newRows.length, 9).setValues(newRows);
+      bumpScoresVersion();
     }
 
     Logger.log(
