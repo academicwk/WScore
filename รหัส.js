@@ -644,7 +644,17 @@ const SCORE_INDEX_ACTIONS = {
   getTeacherProgressDetail: true,
   generateSubjectReport: true,
   batch: true,
+  // เพิ่ม 12 ธ.ค. 2569 (ทุกตัวอ่านอย่างเดียว ตรวจแล้วไม่มีการเขียน StudentScores/FinalResults/SemesterSubmissions)
+  getDashboardData: true,
+  getRegistrarTeacherProgressOverview: true,
+  getHomeroomStudentReportData: true,
+  getPt06StudentReportData: true,
+  generateHomeroomStudentReport: true,
+  generateHomeroomClassReport: true,
+  generatePt06StudentReport: true,
+  generatePt06ClassReport: true,
 };
+const SCORE_INDEX_STU_CACHE_KEY = "ss_index_stu"; // สารบัญย่อย: ห้อง|รหัสนักเรียน -> ช่วงแถว
 const SCORE_INDEX_TTL = 600;
 const SCORE_INDEX_CACHE_KEY = "ss_index";
 const SCORE_INDEX_KEY_COLS = ["ClassID", "SubjectID", "AcademicYearID", "Semester"];
@@ -672,8 +682,8 @@ function buildScoreIndexMap(keyBlock, offsets) {
   const last = {}; // key -> run ล่าสุด
   for (let r = 0; r < keyBlock.length; r++) {
     const row = keyBlock[r];
-    const key =
-      String(row[offsets[0]]) + "|" + String(row[offsets[1]]) + "|" + String(row[offsets[2]]) + "|" + String(row[offsets[3]]);
+    let key = String(row[offsets[0]]);
+    for (let o = 1; o < offsets.length; o++) key += "|" + String(row[offsets[o]]);
     const rowNum = r + 2;
     const run = last[key];
     if (run && run[1] === rowNum - 1) {
@@ -687,52 +697,73 @@ function buildScoreIndexMap(keyBlock, offsets) {
   return map;
 }
 
-function getScoreIndex(sheet, headers, lastRow) {
+function getScoreIndex(sheet, headers, lastRow, which) {
+  // which: "main" = ห้อง|วิชา|ปี|ภาค, "stu" = ห้อง|รหัสนักเรียน
   const cache = CacheService.getScriptCache();
   const ver = getScoresVersion(cache); // อ่านรุ่นก่อนอ่านข้อมูลเสมอ (ถ้ามีการเขียนระหว่างสร้าง สารบัญนี้จะถูกมองว่าเก่า)
-  const text = readBigSheetCache(cache, SCORE_INDEX_CACHE_KEY);
+  const cacheKey = which === "stu" ? SCORE_INDEX_STU_CACHE_KEY : SCORE_INDEX_CACHE_KEY;
+  // ScoreID ของแถวสุดท้าย: กันกรณีมีคนลบ/เพิ่มแถวด้วยมือจนจำนวนแถวเท่าเดิม
+  const fp = String(sheet.getRange(lastRow, 1).getValue());
+  const text = readBigSheetCache(cache, cacheKey);
   if (text) {
     try {
       const idx = JSON.parse(text);
-      if (idx && idx.ver === ver && idx.lastRow === lastRow && idx.map) return { idx: idx, built: false };
+      if (idx && idx.ver === ver && idx.lastRow === lastRow && idx.fp === fp && idx.map) return { idx: idx, built: false };
     } catch (err) {
       // สารบัญเสีย สร้างใหม่
     }
   }
-  const colIdx = SCORE_INDEX_KEY_COLS.map((name) => headers.indexOf(name));
+  // สร้างทั้งสองสารบัญจากการอ่านครั้งเดียว (คอลัมน์ StudentID..Semester)
+  const names = SCORE_INDEX_KEY_COLS.concat(["StudentID"]);
+  const colIdx = names.map((name) => headers.indexOf(name));
   if (colIdx.some((i) => i === -1)) return null;
   const cMin = Math.min.apply(null, colIdx);
   const cMax = Math.max.apply(null, colIdx);
   const keyBlock = sheet.getRange(2, cMin + 1, lastRow - 1, cMax - cMin + 1).getValues();
-  const idx = { ver: ver, lastRow: lastRow, map: buildScoreIndexMap(keyBlock, colIdx.map((i) => i - cMin)) };
+  const off = colIdx.map((i) => i - cMin);
+  const mainIdx = { ver: ver, lastRow: lastRow, fp: fp, map: buildScoreIndexMap(keyBlock, [off[0], off[1], off[2], off[3]]) };
+  const stuIdx = { ver: ver, lastRow: lastRow, fp: fp, map: buildScoreIndexMap(keyBlock, [off[0], off[4]]) };
   try {
-    writeBigSheetCache(cache, SCORE_INDEX_CACHE_KEY, JSON.stringify(idx), SCORE_INDEX_TTL);
+    writeBigSheetCache(cache, SCORE_INDEX_CACHE_KEY, JSON.stringify(mainIdx), SCORE_INDEX_TTL);
+    writeBigSheetCache(cache, SCORE_INDEX_STU_CACHE_KEY, JSON.stringify(stuIdx), SCORE_INDEX_TTL);
   } catch (err) {
     // เก็บแคชไม่ได้ ใช้สารบัญนี้เฉพาะคำขอนี้
   }
-  return { idx: idx, built: true };
+  return { idx: which === "stu" ? stuIdx : mainIdx, built: true };
 }
 
 function tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys) {
   try {
-    // ใช้ได้เฉพาะเงื่อนไข ห้อง+วิชา+ปี (+ภาค) เท่านั้น
+    // รูปแบบเงื่อนไขที่รองรับ: (ก) ห้อง+วิชา+ปี(+ภาค) ใช้สารบัญหลัก (ข) ห้อง+รหัสนักเรียน หรือ ห้องอย่างเดียว ใช้สารบัญย่อย
     const hasSem = keys.indexOf("Semester") !== -1;
-    if (keys.length !== (hasSem ? 4 : 3)) return null;
-    for (let i = 0; i < keys.length; i++) {
-      if (SCORE_INDEX_KEY_COLS.indexOf(keys[i]) === -1) return null;
-    }
-    const perfT = Date.now();
-    const got = getScoreIndex(sheet, headers, lastRow);
-    if (!got) return null;
-    perfMark(got.built ? "scoresIndex.build" : "scoresIndex.hit", perfT);
+    const isMain =
+      keys.length === (hasSem ? 4 : 3) && keys.every((k) => SCORE_INDEX_KEY_COLS.indexOf(k) !== -1);
+    const isStu =
+      (keys.length === 2 && keys.indexOf("ClassID") !== -1 && keys.indexOf("StudentID") !== -1) ||
+      (keys.length === 1 && keys[0] === "ClassID");
+    if (!isMain && !isStu) return null;
 
-    const prefix = String(criteria.ClassID) + "|" + String(criteria.SubjectID) + "|" + String(criteria.AcademicYearID) + "|";
+    const perfT = Date.now();
+    const got = getScoreIndex(sheet, headers, lastRow, isMain ? "main" : "stu");
+    if (!got) return null;
+    perfMark((isMain ? "scoresIndex." : "scoresIndexStu.") + (got.built ? "build" : "hit"), perfT);
+
     let runs = [];
-    if (hasSem) {
-      runs = (got.idx.map[prefix + String(criteria.Semester)] || []).slice();
+    if (isMain) {
+      const prefix = String(criteria.ClassID) + "|" + String(criteria.SubjectID) + "|" + String(criteria.AcademicYearID) + "|";
+      if (hasSem) {
+        runs = (got.idx.map[prefix + String(criteria.Semester)] || []).slice();
+      } else {
+        Object.keys(got.idx.map).forEach((k) => {
+          if (k.indexOf(prefix) === 0 && k.slice(prefix.length).indexOf("|") === -1) runs = runs.concat(got.idx.map[k]);
+        });
+      }
+    } else if (keys.length === 2) {
+      runs = (got.idx.map[String(criteria.ClassID) + "|" + String(criteria.StudentID)] || []).slice();
     } else {
+      const prefixC = String(criteria.ClassID) + "|";
       Object.keys(got.idx.map).forEach((k) => {
-        if (k.indexOf(prefix) === 0 && k.slice(prefix.length).indexOf("|") === -1) runs = runs.concat(got.idx.map[k]);
+        if (k.indexOf(prefixC) === 0 && k.slice(prefixC.length).indexOf("|") === -1) runs = runs.concat(got.idx.map[k]);
       });
     }
     if (runs.length === 0) return [];
@@ -763,7 +794,7 @@ function tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys
       for (let c = 0; c < checkIdx.length; c++) {
         if (String(rows[i][checkIdx[c]]) !== wanted[c]) {
           try {
-            CacheService.getScriptCache().remove(SCORE_INDEX_CACHE_KEY + "_big");
+            CacheService.getScriptCache().removeAll([SCORE_INDEX_CACHE_KEY + "_big", SCORE_INDEX_STU_CACHE_KEY + "_big"]);
           } catch (e) {
             // ไม่เป็นไร
           }
@@ -803,6 +834,28 @@ function getSheetColumnsData(sheetName, columnNames) {
     if (idx === -1) throw new Error("ไม่พบคอลัมน์ " + name + " ในชีต " + sheetName);
     return idx;
   });
+
+  // 12 ธ.ค. 2569: StudentScores ในคำขออ่านอย่างเดียวที่อนุญาต -> ใช้สำเนาคอลัมน์ที่แคชไว้ (ผูกรุ่นคะแนน + จำนวนแถว)
+  const useScoresColsCache = sheetName === "StudentScores" && SCORE_INDEX_ALLOWED;
+  let colsCacheVer = null;
+  if (useScoresColsCache) {
+    try {
+      const cacheC = CacheService.getScriptCache();
+      // รุ่น = รหัสรุ่นคะแนน + ScoreID ของแถวสุดท้าย (กันกรณีมีคนลบ/เพิ่มแถวด้วยมือจนจำนวนแถวเท่าเดิม)
+      colsCacheVer = getScoresVersion(cacheC) + "#" + String(sheet.getRange(lastRow, 1).getValue()); // อ่านรุ่นก่อนอ่านข้อมูลเสมอ
+      const cachedCols = readBigSheetCache(cacheC, "ss_cols_" + columnNames.join(","));
+      if (cachedCols) {
+        const decoded = decodeScoresColumns(cachedCols, colsCacheVer, lastRow, columnNames);
+        if (decoded) {
+          perfMark("colsCache.hit:" + sheetName + "(" + columnNames.length + ")", perfT);
+          return decoded;
+        }
+      }
+    } catch (err) {
+      colsCacheVer = null; // มีปัญหา อ่านจากชีตตามปกติ
+    }
+  }
+
   // 12 ธ.ค. 2569: อ่านเป็นช่วงเดียวครั้งเดียว (ครอบคอลัมน์ที่ขอ) แทนการอ่านแยกทีละคอลัมน์
   const cMin = Math.min.apply(null, colIdx);
   const cMax = Math.max.apply(null, colIdx);
@@ -817,6 +870,74 @@ function getSheetColumnsData(sheetName, columnNames) {
     const blockRow = block[r];
     for (let c = 0; c < columnNames.length; c++) {
       const v = blockRow[offsets[c]];
+      obj[columnNames[c]] = v;
+      if (v !== "" && v !== null) hasValue = true;
+    }
+    if (hasValue) out.push(obj);
+  }
+  if (useScoresColsCache && colsCacheVer) {
+    try {
+      const encoded = encodeScoresColumns(block, offsets, colsCacheVer, lastRow);
+      if (encoded) writeBigSheetCache(CacheService.getScriptCache(), "ss_cols_" + columnNames.join(","), encoded, SCORE_INDEX_TTL);
+    } catch (err) {
+      // เก็บแคชไม่ได้ ไม่กระทบผลลัพธ์
+    }
+  }
+  return out;
+}
+
+// เข้ารหัสคอลัมน์แบบพจนานุกรม + นับซ้ำต่อเนื่อง (run-length) เพื่อให้เล็กพอเก็บในแคช — 12 ธ.ค. 2569
+// คืน null ถ้ามีค่าชนิดวันที่ (ไม่เก็บ เพื่อไม่ให้ชนิดข้อมูลเพี้ยน)
+function encodeScoresColumns(block, offsets, ver, lastRow) {
+  const cols = [];
+  for (let c = 0; c < offsets.length; c++) {
+    const dict = [];
+    const lookup = {};
+    const rle = [];
+    let prevCode = -1;
+    for (let r = 0; r < block.length; r++) {
+      const v = block[r][offsets[c]];
+      if (v instanceof Date) return null;
+      const lk = typeof v + ":" + String(v);
+      let code = lookup[lk];
+      if (code === undefined) {
+        code = dict.length;
+        dict.push(v);
+        lookup[lk] = code;
+      }
+      if (code === prevCode) {
+        rle[rle.length - 1]++;
+      } else {
+        rle.push(code, 1);
+        prevCode = code;
+      }
+    }
+    cols.push({ dict: dict, rle: rle });
+  }
+  return JSON.stringify({ ver: ver, lastRow: lastRow, rows: block.length, cols: cols });
+}
+
+function decodeScoresColumns(text, ver, lastRow, columnNames) {
+  const data = JSON.parse(text);
+  if (!data || data.ver !== ver || data.lastRow !== lastRow || !data.cols || data.cols.length !== columnNames.length) return null;
+  const n = data.rows;
+  const colVals = data.cols.map((col) => {
+    const vals = new Array(n);
+    let p = 0;
+    for (let i = 0; i < col.rle.length; i += 2) {
+      const v = col.dict[col.rle[i]];
+      const cnt = col.rle[i + 1];
+      for (let k = 0; k < cnt; k++) vals[p++] = v;
+    }
+    return p === n ? vals : null;
+  });
+  if (colVals.some((v) => v === null)) return null;
+  const out = [];
+  for (let r = 0; r < n; r++) {
+    const obj = {};
+    let hasValue = false;
+    for (let c = 0; c < columnNames.length; c++) {
+      const v = colVals[c][r];
       obj[columnNames[c]] = v;
       if (v !== "" && v !== null) hasValue = true;
     }
