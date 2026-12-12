@@ -99,6 +99,9 @@ const SWR_IDLE_PAUSE_MS = 10 * 60 * 1000; // ไม่มีการใช้�
 const SWR_SLOW_MS = 8000; // รอบที่ช้าเกิน 8 วินาที -> ข้ามรอบถัดไป
 const SWR_PREFETCH_FRESH_MS = 2 * 60 * 1000; // รายการที่โหลดมาไม่เกินช่วงนี้ไม่ต้องโหลดล่วงหน้าซ้ำ
 const SWR_PREFETCH_CHUNK = 12; // จำนวนรายการต่อ 1 คำขอแบบชุด
+// 12 ธ.ค. 2569: ปิดการโหลดล่วงหน้าชั่วคราว — วัดจริงพบว่าชุดโหลดล่วงหน้าใช้ 26-40 วินาที และแย่งอ่านชีตคะแนนกับคำขอหลัก
+// ทำให้ทุกหน้าช้าลง (เปิดกลับได้โดยเปลี่ยนเป็น true หลังปรับความเร็วการอ่านชีตคะแนนแล้ว)
+const SWR_PREFETCH_ENABLED = false;
 
 function swrUserId() {
   try {
@@ -238,6 +241,7 @@ async function swrOpenSemesters() {
  */
 let swrPrefetchRunning = false;
 async function swrPrefetch(items) {
+  if (!SWR_PREFETCH_ENABLED) return;
   if (swrPrefetchRunning) return;
   swrPrefetchRunning = true;
   try {

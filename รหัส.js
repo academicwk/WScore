@@ -195,10 +195,30 @@ function containsHtmlTag(value, depth) {
 const PERF_LOG_SPREADSHEET_ID = "1o4HnJ9NDMvGvm1awyTTOoIK-3vhA5VKoFg_wWvR8QJQ";
 const PERF_LOG_MIN_MS = 5000;
 
+// เวลาที่ใช้อ่านชีตแต่ละส่วนภายในคำขอเดียว (รวมตามชื่อ) ใช้ประกอบ log [perf] — 12 ธ.ค. 2569
+let PERF_MARKS = null;
+function perfMark(label, startedAt) {
+  try {
+    if (!PERF_MARKS) return;
+    const m = PERF_MARKS[label] || (PERF_MARKS[label] = { n: 0, ms: 0 });
+    m.n++;
+    m.ms += Date.now() - startedAt;
+  } catch (e) {
+    // ห้ามทำให้คำขอล้ม
+  }
+}
+function perfMarksText() {
+  if (!PERF_MARKS) return "";
+  return Object.keys(PERF_MARKS)
+    .map((k) => k + (PERF_MARKS[k].n > 1 ? "x" + PERF_MARKS[k].n : "") + ":" + PERF_MARKS[k].ms)
+    .join(", ");
+}
+
 function doPost(e) {
   let result;
   // จับเวลาทุกคำขอ แสดงใน Apps Script > การเรียกใช้ (Executions) เพื่อหาว่าคำขอไหนช้า — 12 ธ.ค. 2569
   const perfStart = Date.now();
+  PERF_MARKS = {};
   let perfAction = "";
   let perfUser = "";
 
@@ -449,10 +469,16 @@ function doPost(e) {
     result = { status: "error", message: "เกิดข้อผิดพลาดในระบบ: " + err.message };
   }
 
+  // เอา perfDetail ออกจากผลลัพธ์ก่อนเสมอ (ข้อมูลภายใน ไม่ส่งกลับหน้าเว็บ)
+  let batchDetail = "";
+  if (result && result.perfDetail !== undefined) {
+    batchDetail = String(result.perfDetail);
+    delete result.perfDetail;
+  }
   try {
     const perfMs = Date.now() - perfStart;
-    const perfDetail = result && result.perfDetail ? String(result.perfDetail) : "";
-    if (result && result.perfDetail) delete result.perfDetail;
+    const marks = perfMarksText();
+    const perfDetail = batchDetail + (marks ? " || " + marks : "");
     Logger.log(
       "[perf] " + perfAction + " " + perfMs + " ms" +
         (perfUser ? " user=" + perfUser : "") +
@@ -479,10 +505,12 @@ function doPost(e) {
  * (ข้ามแถวคำอธิบาย/ตัวอย่างข้อมูลของไฟล์ต้นแบบ ถ้ามีให้ลบออกจาก Sheet จริงก่อนใช้งาน)
  */
 function getSheetData(sheetName) {
+  const perfT = Date.now();
   const sheet = SS.getSheetByName(sheetName);
   if (!sheet) throw new Error("ไม่พบ Sheet ชื่อ: " + sheetName);
 
   const values = sheet.getDataRange().getValues();
+  perfMark("read:" + sheetName, perfT);
   const headers = values[0];
   const rows = values.slice(1);
 
@@ -504,6 +532,7 @@ function getSheetData(sheetName) {
  * countOnly = true จะคืนเฉพาะจำนวนแถว (ไม่อ่านแถวจริง) คืนค่ารูปแบบเดียวกับ getSheetData() คือ array ของ object ตามหัวคอลัมน์
  */
 function getStudentScoresWhere(criteria, countOnly) {
+  const perfT = Date.now();
   const sheet = SS.getSheetByName("StudentScores");
   if (!sheet) throw new Error("ไม่พบ Sheet ชื่อ: StudentScores");
   const lastRow = sheet.getLastRow();
@@ -517,6 +546,8 @@ function getStudentScoresWhere(criteria, countOnly) {
     if (idx === -1) throw new Error("ไม่พบคอลัมน์ " + k + " ในชีต StudentScores");
     return sheet.getRange(2, idx + 1, lastRow - 1, 1).getValues();
   });
+  perfMark("scoresWhere.cols(" + keys.join("+") + ")", perfT);
+  const perfT2 = Date.now();
 
   const wanted = keys.map((k) => String(criteria[k]));
   const matchedRows = []; // เลขแถวจริงในชีต
@@ -530,8 +561,10 @@ function getStudentScoresWhere(criteria, countOnly) {
     }
     if (ok) matchedRows.push(r + 2);
   }
+  perfMark("scoresWhere.scan", perfT2);
   if (countOnly) return matchedRows.length;
   if (matchedRows.length === 0) return [];
+  const perfT3 = Date.now();
 
   // รวมแถวที่ติดกันเป็นช่วง อ่านครั้งละช่วง (ถ้ากระจัดกระจายมากเกินไปจะอ่านทั้งก้อนครั้งเดียวแทน เพื่อไม่ให้เรียก API มากเกิน)
   const runs = [];
@@ -564,6 +597,7 @@ function getStudentScoresWhere(criteria, countOnly) {
     block.forEach((row, i) => {
       if (matchedSet[first + i] === true) out.push(toObj(row));
     });
+    perfMark("scoresWhere.rows(block)", perfT3);
     return out;
   }
 
@@ -574,6 +608,7 @@ function getStudentScoresWhere(criteria, countOnly) {
       .getValues()
       .forEach((row) => out.push(toObj(row)));
   });
+  perfMark("scoresWhere.rows(" + runs.length + "runs)", perfT3);
   return out;
 }
 
@@ -582,6 +617,7 @@ function getStudentScoresWhere(criteria, countOnly) {
  * คืนค่าเป็น array ของ object ที่มีเฉพาะคอลัมน์ที่ขอ (8 ต.ค. 2569)
  */
 function getSheetColumnsData(sheetName, columnNames) {
+  const perfT = Date.now();
   const sheet = SS.getSheetByName(sheetName);
   if (!sheet) throw new Error("ไม่พบ Sheet ชื่อ: " + sheetName);
   const lastRow = sheet.getLastRow();
@@ -594,6 +630,7 @@ function getSheetColumnsData(sheetName, columnNames) {
     if (idx === -1) throw new Error("ไม่พบคอลัมน์ " + name + " ในชีต " + sheetName);
     return sheet.getRange(2, idx + 1, lastRow - 1, 1).getValues();
   });
+  perfMark("cols:" + sheetName + "(" + columnNames.length + ")", perfT);
 
   const out = [];
   for (let r = 0; r < lastRow - 1; r++) {
