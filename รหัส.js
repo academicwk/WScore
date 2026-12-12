@@ -6249,7 +6249,7 @@ function handleSaveStudentScores(body) {
 
 
 // เปิด/ปิดการทดลองวัดวิธีค้นแถวแบบใหม่ในการบันทึกคะแนน (อ่านอย่างเดียว) — ปิดได้โดยตั้งเป็น false
-const SAVE_LOOKUP_PROBE = true;
+const SAVE_LOOKUP_PROBE = false;
 
 function probeSaveLookup(sheet, colIndex, lastRow, wantClass, wantSubject, wantYear, wantSem, activeIds, trueMatchedRows, trueMaxScoreNum, keyBlock, kScoreId) {
   if (lastRow < 2) return;
