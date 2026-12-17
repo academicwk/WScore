@@ -555,8 +555,10 @@ function getScoreStoreConfigs() {
 function openScoreStore(cfg) {
   const key = String(cfg.StoreKey).trim();
   if (SCORE_STORE_MEMO && SCORE_STORE_MEMO[key]) return SCORE_STORE_MEMO[key];
+  const perfTo = Date.now();
   const sheet = SpreadsheetApp.openById(String(cfg.SpreadsheetID).trim()).getSheetByName(String(cfg.SheetName).trim());
   if (!sheet) throw new Error("ไม่พบชีตคะแนน " + cfg.SheetName + " (" + key + ")");
+  perfMark("openStore", perfTo);
   const store = { key: key, sfx: "@" + key, label: String(cfg.SheetName).trim() + " [" + key + "]", sheet: sheet };
   if (SCORE_STORE_MEMO) SCORE_STORE_MEMO[key] = store;
   return store;
@@ -741,7 +743,7 @@ const SCORE_INDEX_ACTIONS = {
   generatePt06ClassReport: true,
 };
 const SCORE_INDEX_STU_CACHE_KEY = "ss_index_stu"; // สารบัญย่อย: ห้อง|รหัสนักเรียน -> ช่วงแถว
-const SCORE_INDEX_TTL = 600;
+const SCORE_INDEX_TTL = 10800; // 17 ธ.ค. 2569: 10 นาที -> 3 ชม. (ชีตคะแนนแยกไฟล์แล้ว ไม่มีใครแก้มือ; ยังตรวจรุ่น/จำนวนแถว/ScoreID แถวสุดท้ายทุกครั้ง)
 const SCORE_INDEX_MERGE_GAP = 1500; // อ่านแถวเกินมาได้ไม่เกินเท่านี้ต่อช่องว่าง (อ่านแถวถูกกว่าการเรียกอ่านเพิ่มอีกครั้งมาก)
 const SCORE_INDEX_CACHE_KEY = "ss_index";
 const SCORE_INDEX_KEY_COLS = ["ClassID", "SubjectID", "AcademicYearID", "Semester"];
@@ -976,6 +978,24 @@ function getSheetColumnsData(sheetName, columnNames) {
   return getSheetColumnsDataFromSheet(SS.getSheetByName(sheetName), sheetName, columnNames, sheetName === "StudentScores", "");
 }
 
+// อ่านคอลัมน์คะแนนเฉพาะชีตคะแนนของห้องที่ระบุ (ใช้เมื่อผู้เรียกกรองตามห้องอยู่แล้ว) — 17 ธ.ค. 2569
+// สวิตช์ปิด หรือหาชีตของห้องใดไม่เจอ -> อ่านทุกชีตเหมือนเดิม (ไม่ให้ข้อมูลตกหล่น)
+function getScoresColumnsForClasses(classIds, columnNames) {
+  if (!SCORES_PARTITION_ENABLED) return getSheetColumnsData("StudentScores", columnNames);
+  const stores = {};
+  for (let i = 0; i < classIds.length; i++) {
+    const st = getScoreStoreForClass(classIds[i]);
+    if (!st) return getSheetColumnsData("StudentScores", columnNames);
+    stores[st.key] = st;
+  }
+  let all = [];
+  Object.keys(stores).forEach((k) => {
+    const st = stores[k];
+    all = all.concat(getSheetColumnsDataFromSheet(st.sheet, st.label, columnNames, true, st.sfx));
+  });
+  return all;
+}
+
 function getSheetColumnsDataFromSheet(sheet, sheetName, columnNames, isScoresSheet, sfx) {
   const perfT = Date.now();
   if (!sheet) throw new Error("ไม่พบ Sheet ชื่อ: " + sheetName);
@@ -1126,6 +1146,7 @@ function getCachedSheetData(sheetName, ttlSeconds) {
 
   // 12 ธ.ค. 2569: จำข้อความ JSON ไว้ภายในคำขอเดียว (คืนค่าเป็นสำเนาใหม่ทุกครั้งด้วย JSON.parse ผู้เรียกแก้ไขได้ไม่กระทบกัน)
   // ลดการดึงแคช/อ่านชีตซ้ำเมื่อฟังก์ชันเดิมถูกเรียกหลายรอบในคำขอเดียว (เช่น ข้อมูลรายบุคคลเรียก GradeSubComponents 64 รอบ)
+  const perfTc = Date.now();
   if (REQUEST_JSON_MEMO && REQUEST_JSON_MEMO[sheetName]) {
     const memo = REQUEST_JSON_MEMO[sheetName];
     const fromMemo = memo.big ? parseBigSheetJson(memo.text) : JSON.parse(memo.text);
@@ -1139,6 +1160,7 @@ function getCachedSheetData(sheetName, ttlSeconds) {
   if (cached) {
     try {
       const parsed = JSON.parse(cached);
+      perfMark("cache:" + sheetName, perfTc);
       if (REQUEST_JSON_MEMO) REQUEST_JSON_MEMO[sheetName] = { text: cached, big: false };
       if (SHEET_MEMO) SHEET_MEMO[sheetName] = parsed;
       return parsed;
@@ -1152,6 +1174,7 @@ function getCachedSheetData(sheetName, ttlSeconds) {
   if (bigText) {
     try {
       const parsedBig = parseBigSheetJson(bigText);
+      perfMark("cacheBig:" + sheetName, perfTc);
       if (REQUEST_JSON_MEMO) REQUEST_JSON_MEMO[sheetName] = { text: bigText, big: true };
       if (SHEET_MEMO) SHEET_MEMO[sheetName] = parsedBig;
       return parsedBig;
@@ -2007,10 +2030,24 @@ function handleGetDashboardData(body) {
     const allSubComponents = getCachedSheetData("GradeSubComponents", 60);
     const allEnrollments = getActiveEnrollments();
     // คะแนนและสถานะส่งผลการเรียนต้องอ่านสดเสมอ เพื่อให้ % ความคืบหน้าและสถานะส่งผลตรงกับความเป็นจริงเสมอ
-    const allScores = getSheetColumnsData("StudentScores", ["ClassID", "ComponentID", "SubComponentID", "StudentID"]);
+    // 17 ธ.ค. 2569: อ่านเฉพาะชีตคะแนนของห้องที่ครูสอน + นับครั้งเดียวเป็นตาราง (เดิมกรองทั้ง array ซ้ำทุกช่องคะแนน)
+    const allScores = getScoresColumnsForClasses(
+      myAssignments.map((a) => a.ClassID),
+      ["ClassID", "ComponentID", "SubComponentID", "StudentID"]
+    );
     const allSemesterSubmissions = getSheetData("SemesterSubmissions");
     const validCellsDash = getValidScoreCellSet();
     const activeIdsDash = getActiveStudentIdSet();
+    const filledByClassComponent = {};
+    allScores.forEach((s) => {
+      if (
+        validCellsDash[String(s.ComponentID) + "|" + (s.SubComponentID || "")] === true &&
+        activeIdsDash[String(s.StudentID)] === true
+      ) {
+        const fk = String(s.ClassID) + "|" + String(s.ComponentID);
+        filledByClassComponent[fk] = (filledByClassComponent[fk] || 0) + 1;
+      }
+    });
 
     const progress = myAssignments.map((a) => {
       const cls = classes.find((c) => String(c.ClassID) === String(a.ClassID));
@@ -2039,13 +2076,7 @@ function handleGetDashboardData(body) {
           const required = isFinalExam ? studentCount : studentCount * subCount;
 
           // นับเฉพาะคะแนนของช่องที่ยังมีอยู่จริง และของนักเรียนที่ "กำลังศึกษา" (ให้สอดคล้องกับจำนวนที่ต้องกรอก)
-          const filled = allScores.filter(
-            (s) =>
-              String(s.ClassID) === String(a.ClassID) &&
-              String(s.ComponentID) === String(c.ComponentID) &&
-              validCellsDash[String(s.ComponentID) + "|" + (s.SubComponentID || "")] === true &&
-              activeIdsDash[String(s.StudentID)] === true
-          ).length;
+          const filled = filledByClassComponent[String(a.ClassID) + "|" + String(c.ComponentID)] || 0;
 
           const percent = required === 0 ? 0 : Math.min(100, Math.round((filled / required) * 100));
 
@@ -2844,7 +2875,9 @@ function handleGetHomeroomStudentReportData(body) {
     return { status: "error", message: "กรุณาเลือกห้องเรียนและนักเรียน" };
   }
 
+  const perfTb = Date.now();
   const result = buildHomeroomStudentReportData(userId, classId, studentId);
+  perfMark("pt06.build(total)", perfTb);
   if (result.error) {
     return { status: "error", message: result.error };
   }
