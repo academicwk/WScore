@@ -390,3 +390,58 @@ function ScoresMigration_9_Rollback() {
     lock.releaseLock();
   }
 }
+
+/**
+ * ===== ทดลองวัด (อ่านอย่างเดียว) — 17 ธ.ค. 2569 =====
+ * เทียบเวลาอ่านชีตเล็กจากไฟล์หลักจริง กับไฟล์ทดลองที่เหมือนกันแต่ไม่มีชีต StudentScores เก่า
+ * ไม่เขียนอะไรลงไฟล์หลัก — ผลเขียนลงชีต "ผลวัดขนาดไฟล์" ในไฟล์ทดลองเท่านั้น
+ */
+const SCORES_PROBE_COPY_ID = "1OfuRWCU_E9wGUA4w_QVB4N01jKwA3mT-pvJqCl0Eysk";
+
+function ScoresMigration_8_ProbeFileSize() {
+  const mainId = SS.getId();
+  const files = [
+    { label: "ไฟล์หลักจริง (มีชีตคะแนนเก่า)", id: mainId },
+    { label: "ไฟล์ทดลอง (ไม่มีชีตคะแนนเก่า)", id: SCORES_PROBE_COPY_ID },
+  ];
+  const sheetsToRead = ["Classes", "AcademicYears", "Subjects", "TeachingAssignments", "GradingPeriods", "SemesterSubmissions", "ActivityResults", "UserRoles"];
+  const opened = {};
+  const rows = [["รายการ", files[0].label, files[1].label]];
+
+  // เปิดไฟล์ (สลับลำดับ)
+  const openTimes = {};
+  [files[1], files[0]].forEach((f) => {
+    const t = Date.now();
+    opened[f.id] = SpreadsheetApp.openById(f.id);
+    opened[f.id].getSheets().length; // บังคับให้โหลดข้อมูลไฟล์
+    openTimes[f.id] = Date.now() - t;
+  });
+  rows.push(["เปิดไฟล์ (ms)", openTimes[files[0].id], openTimes[files[1].id]]);
+
+  // อ่านชีตละ 1 ครั้งต่อไฟล์ สลับว่าไฟล์ไหนอ่านก่อนในแต่ละชีต
+  let sum0 = 0;
+  let sum1 = 0;
+  sheetsToRead.forEach((name, i) => {
+    const order = i % 2 === 0 ? [files[0], files[1]] : [files[1], files[0]];
+    const res = {};
+    order.forEach((f) => {
+      const sh = opened[f.id].getSheetByName(name);
+      const t = Date.now();
+      if (sh) sh.getDataRange().getValues();
+      res[f.id] = sh ? Date.now() - t : "ไม่มีชีต";
+    });
+    if (typeof res[files[0].id] === "number") sum0 += res[files[0].id];
+    if (typeof res[files[1].id] === "number") sum1 += res[files[1].id];
+    rows.push(["อ่าน " + name + " (ms)", res[files[0].id], res[files[1].id]]);
+  });
+  rows.push(["รวมเวลาอ่าน (ms)", sum0, sum1]);
+  rows.push(["วัดเมื่อ", new Date(), ""]);
+
+  const out = opened[SCORES_PROBE_COPY_ID];
+  let sh = out.getSheetByName("ผลวัดขนาดไฟล์");
+  if (!sh) sh = out.insertSheet("ผลวัดขนาดไฟล์", 0);
+  const startRow = sh.getLastRow() + 2;
+  sh.getRange(startRow, 1, rows.length, 3).setValues(rows);
+  Logger.log(JSON.stringify(rows));
+  return rows;
+}
