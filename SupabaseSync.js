@@ -33,7 +33,7 @@ const SB_TABLES = {
   GradeComponents: { cols: ["ComponentID", "AcademicYearID", "SubjectID", "Semester", "ComponentType", "ComponentOrder", "ComponentName", "MaxScore"], pk: ["ComponentID"] },
   GradeSubComponents: { cols: ["SubComponentID", "ComponentID", "SubComponentName", "MaxScore", "OrderIndex"], pk: ["SubComponentID"] },
   FinalResults: { cols: ["FinalResultID", "StudentID", "SubjectID", "ClassID", "AcademicYearID", "Semester1Raw70", "Semester1Exam30", "Semester1Total100", "Semester2Raw70", "Semester2Exam30", "Semester2Total100", "YearScore100", "GradePoint", "SubmittedByUserID", "SubmittedAt"], pk: ["FinalResultID"] },
-  Pt12Results: { cols: ["Pt12ResultID", "AcademicYearID", "ClassID__col3", "ClassID", "StudentID", "Semester", "ThaiScore", "MathScore", "EnglishScore", "ExperienceScore", "CommentPhysical", "CommentEmotional", "CommentSocial", "CommentIntellectual", "RecordedBy", "RecordedAt"], pk: ["Pt12ResultID"] },
+  Pt12Results: { cols: ["Pt12ResultID", "AcademicYearID", "ClassID__col3", "ClassID", "StudentID", "Semester", "ThaiScore", "MathScore", "EnglishScore", "ExperienceScore", "CommentPhysical", "CommentEmotional", "CommentSocial", "CommentIntellectual", "RecordedBy", "RecordedAt"], pk: ["AcademicYearID", "ClassID", "StudentID", "Semester"] }, // ระบุแถวแบบเดียวกับ handleSavePt12Results (Pt12ResultID ในชีตมีเลขซ้ำจากจุดบกพร่องเดิม)
 };
 const SB_SCORES_TABLE = "StudentScores";
 const SB_SCORES_COLS = ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID", "Score"];
