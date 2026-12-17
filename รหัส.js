@@ -536,7 +536,7 @@ function getSheetData(sheetName) {
 //   { StoreKey, AcademicYearID, GradeLevel, SpreadsheetID, SheetName }) — สร้างโดย ScoresMigration.js ไม่แตะไฟล์หลัก
 //   ห้อง -> (ปี, ระดับชั้น) จากชีต Classes -> ชีตคะแนนของห้องนั้น
 //   เลข ScoreID ใหม่มาจากตัวนับกลาง SCORE_ID_SEQ (Script Properties) ภายใต้ script lock ของการบันทึก
-const SCORES_PARTITION_ENABLED = false;
+const SCORES_PARTITION_ENABLED = true;
 let SCORE_STORE_MEMO = null;
 
 function getLegacyScoreStore() {
