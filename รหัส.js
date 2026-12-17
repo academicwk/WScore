@@ -571,7 +571,7 @@ function getAllScoreStores() {
 // ชีตคะแนนของห้อง (คืน null ถ้าไม่พบห้องหรือยังไม่ได้ตั้งค่าชีตสำหรับปี/ระดับชั้นนั้น)
 function getScoreStoreForClass(classId) {
   if (!SCORES_PARTITION_ENABLED) return getLegacyScoreStore();
-  const cls = getCachedSheetData("Classes", 300).find((c) => String(c.ClassID) === String(classId));
+  const cls = getCachedSheetData("Classes", 1800).find((c) => String(c.ClassID) === String(classId));
   if (!cls) return null;
   const cfg = getScoreStoreConfigs().find(
     (r) =>
@@ -1155,7 +1155,15 @@ function getCachedSheetData(sheetName, ttlSeconds) {
   }
 
   const cache = CacheService.getScriptCache();
-  const key = "sheetcache_" + sheetName;
+  // 17 ธ.ค. 2569: กุญแจแคชผูกกับ "เลขรุ่นของชีต" (sheetver_<ชีต>) ที่เปลี่ยนทุกครั้งที่ invalidateSheetCache
+  // อ่านเลขรุ่นก่อนอ่านชีตเสมอ -> ถ้ามีการเขียนแทรกระหว่างอ่าน ข้อมูลที่อ่านได้จะถูกเก็บไว้ใต้เลขรุ่นเก่าและไม่ถูกใช้อีก
+  const verKey = "sheetver_" + sheetName;
+  let sheetVer = cache.get(verKey);
+  if (!sheetVer) {
+    sheetVer = Utilities.getUuid().slice(0, 8);
+    cache.put(verKey, sheetVer, 21600);
+  }
+  const key = "sheetcache_" + sheetName + "@" + sheetVer;
   const cached = cache.get(key);
   if (cached) {
     try {
@@ -1270,7 +1278,10 @@ function readBigSheetCache(cache, key) {
 }
 
 function invalidateSheetCache(sheetName) {
-  CacheService.getScriptCache().removeAll(["sheetcache_" + sheetName, "sheetcache_" + sheetName + "_big"]);
+  const cache = CacheService.getScriptCache();
+  // เปลี่ยนเลขรุ่น -> แคชเดิมทุกชุดของชีตนี้ใช้ไม่ได้ทันที (รวมชุดที่คำขออื่นกำลังเขียนลงแคชพร้อมกัน) — 17 ธ.ค. 2569
+  cache.put("sheetver_" + sheetName, Utilities.getUuid().slice(0, 8), 21600);
+  cache.removeAll(["sheetcache_" + sheetName, "sheetcache_" + sheetName + "_big"]); // กุญแจรูปแบบเดิม (ก่อน 17 ธ.ค.)
   if (SHEET_MEMO) delete SHEET_MEMO[sheetName];
   if (REQUEST_JSON_MEMO) delete REQUEST_JSON_MEMO[sheetName];
 }
@@ -1292,7 +1303,7 @@ function isActiveStudentRow(student) {
 // ชุดรหัสนักเรียนที่ "กำลังศึกษา" (อ่านจาก Students ที่แคชไว้ 120 วินาที — handleUpdateStudent ล้างแคชทันทีเมื่อเปลี่ยนสถานะ)
 function getActiveStudentIdSet() {
   const set = {};
-  getCachedSheetData("Students", 120).forEach((st) => {
+  getCachedSheetData("Students", 1800).forEach((st) => {
     if (isActiveStudentRow(st)) set[String(st.StudentID)] = true;
   });
   return set;
@@ -1304,10 +1315,10 @@ function getActiveStudentIdSet() {
  */
 function getValidScoreCellSet() {
   const valid = {};
-  getCachedSheetData("GradeComponents", 120).forEach((c) => {
+  getCachedSheetData("GradeComponents", 1800).forEach((c) => {
     if (c.ComponentType === "ปลายภาค") valid[String(c.ComponentID) + "|"] = true;
   });
-  getCachedSheetData("GradeSubComponents", 60).forEach((sc) => {
+  getCachedSheetData("GradeSubComponents", 1800).forEach((sc) => {
     valid[String(sc.ComponentID) + "|" + String(sc.SubComponentID)] = true;
   });
   return valid;
@@ -1316,7 +1327,7 @@ function getValidScoreCellSet() {
 // รายการจัดเข้าห้อง เฉพาะนักเรียนที่ "กำลังศึกษา" (ใช้กับการนับ/การบันทึกผลทุกจุด)
 function getActiveEnrollments() {
   const active = getActiveStudentIdSet();
-  return getCachedSheetData("StudentEnrollments", 60).filter((e) => active[String(e.StudentID)] === true);
+  return getCachedSheetData("StudentEnrollments", 1800).filter((e) => active[String(e.StudentID)] === true);
 }
 
 /**
@@ -1408,7 +1419,7 @@ function isAssignedToTeach(userId, subjectId, academicYearId, classId) {
   if (!userId || !subjectId || !academicYearId) return false;
 
   // แคชไว้ 2 นาที เพราะฟังก์ชันนี้ถูกเรียกแทบทุก request ของครูประจำวิชา (บางหน้าเรียกซ้ำหลายครั้งในคำขอเดียว)
-  const assignments = getCachedSheetData("TeachingAssignments", 120);
+  const assignments = getCachedSheetData("TeachingAssignments", 1800);
   return assignments.some(
     (a) =>
       String(a.TeacherUserID) === String(userId) &&
@@ -2020,14 +2031,14 @@ function handleGetDashboardData(body) {
     ) || academicYears[0];
     const currentYearId = currentYear ? currentYear.AcademicYearID : null;
 
-    const myAssignments = getCachedSheetData("TeachingAssignments", 120).filter(
+    const myAssignments = getCachedSheetData("TeachingAssignments", 1800).filter(
       (a) => String(a.TeacherUserID) === String(userId) && String(a.AcademicYearID) === String(currentYearId)
     );
 
-    const classes = getCachedSheetData("Classes", 60);
+    const classes = getCachedSheetData("Classes", 1800);
     const subjects = handleGetSubjects().data;
-    const allComponents = getCachedSheetData("GradeComponents", 120);
-    const allSubComponents = getCachedSheetData("GradeSubComponents", 60);
+    const allComponents = getCachedSheetData("GradeComponents", 1800);
+    const allSubComponents = getCachedSheetData("GradeSubComponents", 1800);
     const allEnrollments = getActiveEnrollments();
     // คะแนนและสถานะส่งผลการเรียนต้องอ่านสดเสมอ เพื่อให้ % ความคืบหน้าและสถานะส่งผลตรงกับความเป็นจริงเสมอ
     // 17 ธ.ค. 2569: อ่านเฉพาะชีตคะแนนของห้องที่ครูสอน + นับครั้งเดียวเป็นตาราง (เดิมกรองทั้ง array ซ้ำทุกช่องคะแนน)
@@ -2165,7 +2176,7 @@ function handleGetDashboardData(body) {
     ) || academicYears[0];
     const currentYearId = currentYear ? currentYear.AcademicYearID : null;
 
-    const classes = getCachedSheetData("Classes", 60);
+    const classes = getCachedSheetData("Classes", 1800);
     const myClasses = classes.filter(
       (c) =>
         String(c.AcademicYearID) === String(currentYearId) &&
@@ -2184,7 +2195,7 @@ function handleGetDashboardData(body) {
     // นับรายวิชาที่ถูกมอบหมายให้สอนในห้องที่ตนเป็นครูประจำชั้น (รวมทุกห้องถ้าดูแลมากกว่า 1 ห้อง)
     // แยกว่าส่งผลการเรียนแล้วหรือยังต่อภาคเรียน (26 ก.ย. 2569 — แทนที่การ์ด "ข้อมูลไม่ครบ"/"เกรดเฉลี่ยห้อง" ที่ยังไม่เปิดใช้งานเดิม)
     const myClassIds = myClasses.map((c) => String(c.ClassID));
-    const assignmentsInMyClasses = getCachedSheetData("TeachingAssignments", 120).filter(
+    const assignmentsInMyClasses = getCachedSheetData("TeachingAssignments", 1800).filter(
       (a) => String(a.AcademicYearID) === String(currentYearId) && myClassIds.indexOf(String(a.ClassID)) !== -1
     );
 
@@ -2291,7 +2302,7 @@ function handleGetDashboardData(body) {
     ).size;
 
     // GPAX เฉลี่ยรวมทั้งโรงเรียน (คำนวณแบบเดียวกับหน้า "รายงานสรุปผู้บริหาร" — ตัดกิจกรรมพัฒนาผู้เรียนออกเสมอ) — 27 ก.ย. 2569
-    const classIdsForGpax = getCachedSheetData("Classes", 60)
+    const classIdsForGpax = getCachedSheetData("Classes", 1800)
       .filter((c) => String(c.AcademicYearID) === String(currentYearId))
       .map((c) => String(c.ClassID));
     const subjectsForGpax = handleGetSubjects().data;
@@ -2421,7 +2432,7 @@ function handleGetHomeroomSummaryPageData(body) {
   ) || academicYears[0];
   const currentYearId = currentYear ? currentYear.AcademicYearID : null;
 
-  const classes = getCachedSheetData("Classes", 60);
+  const classes = getCachedSheetData("Classes", 1800);
   const myClasses = classes.filter(
     (c) =>
       String(c.AcademicYearID) === String(currentYearId) &&
@@ -2447,12 +2458,12 @@ function handleGetHomeroomSummaryPageData(body) {
   }));
 
   // แสดงนักเรียนทุกสถานะตามเดิม (แต่ละคนมี isActive/studentStatus) — เฉพาะที่ "กำลังศึกษา" เท่านั้นที่นับในการ์ดสรุปและค่าเฉลี่ย
-  const enrollments = getCachedSheetData("StudentEnrollments", 60).filter(
+  const enrollments = getCachedSheetData("StudentEnrollments", 1800).filter(
     (e) => String(e.ClassID) === String(selectedClassId)
   );
   const students = getSheetData("Students");
   const subjects = handleGetSubjects().data;
-  const assignments = getCachedSheetData("TeachingAssignments", 120).filter(
+  const assignments = getCachedSheetData("TeachingAssignments", 1800).filter(
     (a) => String(a.ClassID) === String(selectedClassId) && String(a.AcademicYearID) === String(currentYearId)
   );
 
@@ -2534,7 +2545,7 @@ function handleGetHomeroomSummaryPageData(body) {
  * ถ้าไม่ส่งพารามิเตอร์นี้มา จะ fallback ไปอ่านทั้งชีตเองเหมือนเดิม (ยังใช้งานได้ปกติ เผื่อมีจุดเรียกอื่นในอนาคต)
  */
 function computeSemesterResultForStudent(subjectId, academicYearId, classId, semester, studentId, scoresForStudentPreloaded) {
-  const components = getCachedSheetData("GradeComponents", 120).filter(
+  const components = getCachedSheetData("GradeComponents", 1800).filter(
     (c) =>
       String(c.SubjectID) === String(subjectId) &&
       String(c.AcademicYearID) === String(academicYearId) &&
@@ -2544,7 +2555,7 @@ function computeSemesterResultForStudent(subjectId, academicYearId, classId, sem
 
   const componentsWithSub = components.map((c) => {
     if (c.ComponentType === "ปลายภาค") return Object.assign({}, c, { componentId: c.ComponentID, maxScore: c.MaxScore });
-    const subComponents = getCachedSheetData("GradeSubComponents", 60)
+    const subComponents = getCachedSheetData("GradeSubComponents", 1800)
       .filter((sc) => String(sc.ComponentID) === String(c.ComponentID))
       .map((sc) => ({ subComponentId: sc.SubComponentID, maxScore: sc.MaxScore }));
     return Object.assign({}, c, { componentId: c.ComponentID, maxScore: c.MaxScore, subComponents: subComponents });
@@ -2627,25 +2638,25 @@ function sortSubjectsForPt06Report(rows) {
 function buildPt06ReportCore(cls, studentId, preloaded) {
   const academicYearId = cls.AcademicYearID;
   // 17 ธ.ค. 2569: ใช้แคช (เดิมอ่านชีต AcademicYears และ Students ทุกคำขอ)
-  const academicYearsList = preloaded && preloaded.academicYears ? preloaded.academicYears : getCachedSheetData("AcademicYears", 120);
+  const academicYearsList = preloaded && preloaded.academicYears ? preloaded.academicYears : getCachedSheetData("AcademicYears", 1800);
   const academicYear = academicYearsList.find((y) => String(y.AcademicYearID) === String(academicYearId));
   const classId = cls.ClassID;
 
-  const enrollment = getCachedSheetData("StudentEnrollments", 60).find(
+  const enrollment = getCachedSheetData("StudentEnrollments", 1800).find(
     (e) => String(e.ClassID) === String(classId) && String(e.StudentID) === String(studentId)
   );
   if (!enrollment) {
     return { error: "ไม่พบนักเรียนคนนี้ในห้องเรียนนี้" };
   }
 
-  const studentsList = preloaded && preloaded.students ? preloaded.students : getCachedSheetData("Students", 120);
+  const studentsList = preloaded && preloaded.students ? preloaded.students : getCachedSheetData("Students", 1800);
   const student = studentsList.find((s) => String(s.StudentID) === String(studentId));
   if (!student) {
     return { error: "ไม่พบข้อมูลนักเรียนคนนี้ในระบบ" };
   }
 
   const subjects = handleGetSubjects().data;
-  const assignments = getCachedSheetData("TeachingAssignments", 120).filter(
+  const assignments = getCachedSheetData("TeachingAssignments", 1800).filter(
     (a) => String(a.ClassID) === String(classId) && String(a.AcademicYearID) === String(academicYearId)
   );
   // กิจกรรมพัฒนาผู้เรียนไม่ผูกกับ TeachingAssignments อีกต่อไป (นายทะเบียนบันทึกผลเองผ่าน ActivityResults แทน — 26 ก.ย. 2569)
@@ -2824,7 +2835,7 @@ function buildPt06ReportCore(cls, studentId, preloaded) {
  */
 function buildHomeroomStudentReportData(userId, classId, studentId, preloaded) {
   // 17 ธ.ค. 2569: ใช้แคช (เดิมอ่านชีตทุกคำขอ) — .slice() เพราะด้านล่าง sort แบบแก้ array เดิม
-  const academicYears = preloaded && preloaded.academicYears ? preloaded.academicYears : getCachedSheetData("AcademicYears", 120).slice();
+  const academicYears = preloaded && preloaded.academicYears ? preloaded.academicYears : getCachedSheetData("AcademicYears", 1800).slice();
   if (!preloaded || !preloaded.academicYears) {
     academicYears.sort((a, b) => String(b.Year).localeCompare(String(a.Year)));
   }
@@ -2833,7 +2844,7 @@ function buildHomeroomStudentReportData(userId, classId, studentId, preloaded) {
   ) || academicYears[0];
   const currentYearId = currentYear ? currentYear.AcademicYearID : null;
 
-  const classes = getCachedSheetData("Classes", 60);
+  const classes = getCachedSheetData("Classes", 1800);
   const cls = classes.find(
     (c) =>
       String(c.ClassID) === String(classId) &&
@@ -2854,7 +2865,7 @@ function buildHomeroomStudentReportData(userId, classId, studentId, preloaded) {
  * คืนค่า { error: "..." } ถ้าไม่พบข้อมูล มิฉะนั้นคืนค่า { academicYear, cls, student, enrollment, subjectRows, gpax }
  */
 function buildPt06StudentReportData(classId, studentId, preloaded) {
-  const cls = getCachedSheetData("Classes", 60).find((c) => String(c.ClassID) === String(classId));
+  const cls = getCachedSheetData("Classes", 1800).find((c) => String(c.ClassID) === String(classId));
   if (!cls) {
     return { error: "ไม่พบห้องเรียนนี้ในระบบ" };
   }
@@ -3488,7 +3499,7 @@ function handleGeneratePt06ClassReport(body) {
   // เตรียมข้อมูลที่ไม่ได้ขึ้นกับตัวนักเรียนแต่ละคน "ครั้งเดียว" ไว้ล่วงหน้าก่อนวนลูป (แก้ปัญหาอ่านทั้งชีตซ้ำทุกคนในห้อง
   // ทำให้ออกรายงานทั้งห้องช้ามาก — 27 ก.ย. 2569) : ใช้ปีการศึกษาของห้องเรียนนี้เอง (ไม่ใช่ปีปัจจุบันของระบบ) ตามพฤติกรรมเดิม
   beginSheetMemo(); // อ่านชีตเดิมซ้ำในลูปนักเรียนให้เหลืออ่านครั้งเดียวต่อคำขอ — 28 ต.ค. 2569
-  const clsForPreload = getCachedSheetData("Classes", 60).find((c) => String(c.ClassID) === String(classId));
+  const clsForPreload = getCachedSheetData("Classes", 1800).find((c) => String(c.ClassID) === String(classId));
   const preloaded = clsForPreload
     ? {
         academicYears: getSheetData("AcademicYears"),
@@ -3636,7 +3647,7 @@ function handleGetActivityResultMatrix(body) {
     return { status: "error", message: "ไม่พบกิจกรรมพัฒนาผู้เรียนของระดับชั้นนี้ในระบบ" };
   }
 
-  const classes = getCachedSheetData("Classes", 60)
+  const classes = getCachedSheetData("Classes", 1800)
     .filter((c) => String(c.AcademicYearID) === String(academicYearId) && String(c.GradeLevel) === String(gradeLevel))
     .sort((a, b) => String(a.RoomNumber).localeCompare(String(b.RoomNumber), "th", { numeric: true }));
 
@@ -3645,8 +3656,8 @@ function handleGetActivityResultMatrix(body) {
   }
 
   const classIds = classes.map((c) => String(c.ClassID));
-  const allStudents = getCachedSheetData("Students", 120);
-  const enrollments = getCachedSheetData("StudentEnrollments", 60).filter(
+  const allStudents = getCachedSheetData("Students", 1800);
+  const enrollments = getCachedSheetData("StudentEnrollments", 1800).filter(
     (e) => classIds.indexOf(String(e.ClassID)) !== -1
   );
   const existingResults = getSheetData("ActivityResults").filter(
@@ -3824,7 +3835,7 @@ function getCurrentAcademicYearRow() {
  * ห้องเรียนที่ userId เป็นครูประจำชั้น (คนที่ 1 หรือคนที่ 2) ในปีการศึกษาที่ระบุ
  */
 function getHomeroomClassesOfUser(userId, academicYearId) {
-  return getCachedSheetData("Classes", 60).filter(
+  return getCachedSheetData("Classes", 1800).filter(
     (c) =>
       String(c.AcademicYearID) === String(academicYearId) &&
       (String(c.HomeroomTeacherUserID) === String(userId) || String(c.HomeroomTeacherUserID2) === String(userId))
@@ -3914,7 +3925,7 @@ function resolvePt12Class(userId, requestedClassId, requestedYearId) {
 
   // ปีการศึกษาที่ครูเคยเป็นครูประจำชั้นห้องอนุบาล (ใช้เป็นตัวเลือกปีในหน้าเว็บ) อ่านตารางห้องครั้งเดียว
   const myUserId = String(userId);
-  const allClasses = getCachedSheetData("Classes", 60).filter(
+  const allClasses = getCachedSheetData("Classes", 1800).filter(
     (c) =>
       isKindergartenGradeLevel(c.GradeLevel) &&
       (String(c.HomeroomTeacherUserID) === myUserId || String(c.HomeroomTeacherUserID2) === myUserId)
@@ -3989,8 +4000,8 @@ function handleGetPt12PageData(body) {
   const cls = resolved.cls;
   const classId = String(cls.ClassID);
 
-  const allStudents = getCachedSheetData("Students", 120);
-  const enrollments = getCachedSheetData("StudentEnrollments", 60).filter((e) => String(e.ClassID) === classId);
+  const allStudents = getCachedSheetData("Students", 1800);
+  const enrollments = getCachedSheetData("StudentEnrollments", 1800).filter((e) => String(e.ClassID) === classId);
   const savedByStudent = {};
   getPt12Results(resolved.year.AcademicYearID, [classId])
     .filter((r) => Number(r.Semester) === semester)
@@ -4318,12 +4329,12 @@ function handleGeneratePt12StudentReport(body) {
   const year = resolved.year;
   const classId = String(cls.ClassID);
 
-  const enrollment = getCachedSheetData("StudentEnrollments", 60).find(
+  const enrollment = getCachedSheetData("StudentEnrollments", 1800).find(
     (e) => String(e.ClassID) === classId && String(e.StudentID) === String(studentId)
   );
   if (!enrollment) return { status: "error", message: "ไม่พบนักเรียนคนนี้ในห้องเรียนที่เลือก" };
 
-  const student = getCachedSheetData("Students", 120).find((s) => String(s.StudentID) === String(studentId));
+  const student = getCachedSheetData("Students", 1800).find((s) => String(s.StudentID) === String(studentId));
   if (!student) return { status: "error", message: "ไม่พบข้อมูลนักเรียน" };
 
   const row = getPt12Results(year.AcademicYearID, [classId]).find(
@@ -4416,7 +4427,7 @@ function handleGetDirectorReportData(body) {
   }
   const currentYearId = currentYear.AcademicYearID;
 
-  const classes = getCachedSheetData("Classes", 60).filter((c) => String(c.AcademicYearID) === String(currentYearId));
+  const classes = getCachedSheetData("Classes", 1800).filter((c) => String(c.AcademicYearID) === String(currentYearId));
   if (classes.length === 0) {
     return { status: "error", message: "ยังไม่มีข้อมูลห้องเรียนของปีการศึกษาปัจจุบัน กรุณาติดต่อนายทะเบียน" };
   }
@@ -4455,7 +4466,7 @@ function handleGetDirectorReportData(body) {
       : null;
 
   // ----- ความคืบหน้าการส่งผลการเรียน: นับจากคู่ "รายวิชา x ห้องเรียน" ที่ถูกมอบหมายให้สอนจริงในปีนี้ (ไม่รวมกิจกรรมพัฒนาผู้เรียน) -----
-  const assignments = getCachedSheetData("TeachingAssignments", 120).filter(
+  const assignments = getCachedSheetData("TeachingAssignments", 1800).filter(
     (a) => String(a.AcademicYearID) === String(currentYearId) && classIdsCurrentYear.indexOf(String(a.ClassID)) !== -1
   );
   const subjectClassPairs = Array.from(
@@ -4464,7 +4475,7 @@ function handleGetDirectorReportData(body) {
     )
   );
   const submissionKeySet = new Set(
-    getCachedSheetData("SemesterSubmissions", 60).map((r) => r.SubjectID + "|" + r.ClassID + "|" + r.Semester)
+    getCachedSheetData("SemesterSubmissions", 1800).map((r) => r.SubjectID + "|" + r.ClassID + "|" + r.Semester)
   );
   let sem1Submitted = 0;
   let sem2Submitted = 0;
@@ -4569,7 +4580,7 @@ function handleGetRegistrarTeacherProgressOverview(body) {
     };
   }
 
-  let classes = getCachedSheetData("Classes", 60).filter((c) => String(c.AcademicYearID) === String(currentYearId));
+  let classes = getCachedSheetData("Classes", 1800).filter((c) => String(c.AcademicYearID) === String(currentYearId));
   const gradeLevelOptions = Array.from(new Set(classes.map((c) => c.GradeLevel))).sort(
     (a, b) => GRADE_LEVEL_ORDER_ACTIVITY.indexOf(a) - GRADE_LEVEL_ORDER_ACTIVITY.indexOf(b)
   );
@@ -4600,7 +4611,7 @@ function handleGetRegistrarTeacherProgressOverview(body) {
   const usersForTeacherName = getCachedSheetData("Users", 300);
 
   // คู่ "รายวิชา x ห้องเรียน" ทั้งหมดที่ถูกมอบหมายให้สอนจริงในขอบเขตที่เลือก (ไม่รวมกิจกรรมพัฒนาผู้เรียน ซึ่งไม่มีช่องเก็บคะแนนแบบนี้)
-  const assignments = getCachedSheetData("TeachingAssignments", 120).filter(
+  const assignments = getCachedSheetData("TeachingAssignments", 1800).filter(
     (a) =>
       String(a.AcademicYearID) === String(currentYearId) &&
       classIds.indexOf(String(a.ClassID)) !== -1 &&
@@ -4619,7 +4630,7 @@ function handleGetRegistrarTeacherProgressOverview(body) {
 
   // โครงสร้างช่องเก็บคะแนนของภาคเรียนปัจจุบัน อ่านครั้งเดียว ไม่วนอ่านซ้ำต่อคู่วิชา/ห้อง
   const componentsBySubject = {};
-  getCachedSheetData("GradeComponents", 120)
+  getCachedSheetData("GradeComponents", 1800)
     .filter((c) => String(c.AcademicYearID) === String(currentYearId) && Number(c.Semester) === currentSemester)
     .forEach((c) => {
       const key = String(c.SubjectID);
@@ -4629,7 +4640,7 @@ function handleGetRegistrarTeacherProgressOverview(body) {
 
   const validCells = getValidScoreCellSet();
   const subComponentCountByComponentId = {};
-  getCachedSheetData("GradeSubComponents", 60).forEach((sc) => {
+  getCachedSheetData("GradeSubComponents", 1800).forEach((sc) => {
     const key = String(sc.ComponentID);
     subComponentCountByComponentId[key] = (subComponentCountByComponentId[key] || 0) + 1;
   });
@@ -4664,7 +4675,7 @@ function handleGetRegistrarTeacherProgressOverview(body) {
 
   // วิชา x ห้อง ที่ครูกด "ส่งผลการเรียน" ของภาคเรียนปัจจุบันแล้ว (อ่านครั้งเดียว) — 8 ต.ค. 2569
   const submittedComboSet = {};
-  getCachedSheetData("SemesterSubmissions", 60).forEach((r) => {
+  getCachedSheetData("SemesterSubmissions", 1800).forEach((r) => {
     if (String(r.AcademicYearID) === String(currentYearId) && Number(r.Semester) === Number(currentSemester)) {
       submittedComboSet[String(r.SubjectID) + "|" + String(r.ClassID)] = true;
     }
@@ -4791,13 +4802,13 @@ function handleGetTeacherProgressDetail(body) {
     return { status: "error", message: "ขณะนี้ไม่มีภาคเรียนใดเปิดให้บันทึกคะแนนอยู่" };
   }
 
-  const cls = getCachedSheetData("Classes", 60).find((c) => String(c.ClassID) === String(classId));
+  const cls = getCachedSheetData("Classes", 1800).find((c) => String(c.ClassID) === String(classId));
   const subject = handleGetSubjects().data.find((s) => String(s.SubjectID) === String(subjectId));
   if (!cls || !subject) {
     return { status: "error", message: "ไม่พบข้อมูลวิชาหรือห้องเรียนนี้" };
   }
 
-  const components = getCachedSheetData("GradeComponents", 120)
+  const components = getCachedSheetData("GradeComponents", 1800)
     .filter(
       (c) =>
         String(c.SubjectID) === String(subjectId) &&
@@ -4817,14 +4828,14 @@ function handleGetTeacherProgressDetail(body) {
   }
 
   const subComponentsByComponentId = {};
-  getCachedSheetData("GradeSubComponents", 60).forEach((sc) => {
+  getCachedSheetData("GradeSubComponents", 1800).forEach((sc) => {
     const key = String(sc.ComponentID);
     if (!subComponentsByComponentId[key]) subComponentsByComponentId[key] = [];
     subComponentsByComponentId[key].push(sc);
   });
 
   const enrollments = getActiveEnrollments().filter((e) => String(e.ClassID) === String(classId));
-  const allStudents = getCachedSheetData("Students", 120);
+  const allStudents = getCachedSheetData("Students", 1800);
   const scores = getStudentScoresWhere({
     ClassID: classId,
     SubjectID: subjectId,
@@ -5053,7 +5064,7 @@ function handleGetClassesPageData() {
     const k = String(e.ClassID);
     activeCountByClass[k] = (activeCountByClass[k] || 0) + 1;
   });
-  const classes = getCachedSheetData("Classes", 60).map((c) =>
+  const classes = getCachedSheetData("Classes", 1800).map((c) =>
     Object.assign({}, c, { StudentCount: activeCountByClass[String(c.ClassID)] || 0 })
   );
 
@@ -5086,7 +5097,7 @@ function handleGetEnrollmentsPageData() {
   const academicYears = getSheetData("AcademicYears");
   academicYears.sort((a, b) => String(b.Year).localeCompare(String(a.Year)));
 
-  const classes = getCachedSheetData("Classes", 60);
+  const classes = getCachedSheetData("Classes", 1800);
 
   return { status: "success", data: { academicYears, classes } };
 }
@@ -5297,7 +5308,7 @@ function handleGetTeachingAssignmentsPageData() {
   const academicYears = getSheetData("AcademicYears");
   academicYears.sort((a, b) => String(b.Year).localeCompare(String(a.Year)));
 
-  const classes = getCachedSheetData("Classes", 60);
+  const classes = getCachedSheetData("Classes", 1800);
   const subjects = handleGetSubjects().data;
 
   const users = getCachedSheetData("Users", 300);
@@ -5634,7 +5645,7 @@ function handleGetTeacherSubjectsPageData(userId) {
   // ใช้ข้อมูลปีการศึกษา/รายวิชาที่แคชไว้แล้วจาก handleGetAcademicYears()/handleGetSubjects() แทนการอ่านทั้งชีตซ้ำ
   const academicYears = handleGetAcademicYears().data;
 
-  const myAssignments = getCachedSheetData("TeachingAssignments", 120).filter(
+  const myAssignments = getCachedSheetData("TeachingAssignments", 1800).filter(
     (a) => String(a.TeacherUserID) === String(userId)
   );
 
@@ -5675,7 +5686,7 @@ function handleGetGradeSetup(body) {
   }
 
   const sheet = SS.getSheetByName("GradeComponents");
-  let components = getCachedSheetData("GradeComponents", 120).filter(
+  let components = getCachedSheetData("GradeComponents", 1800).filter(
     (c) =>
       String(c.SubjectID) === String(subjectId) &&
       String(c.AcademicYearID) === String(academicYearId) &&
@@ -5752,7 +5763,7 @@ function handleGetGradeSetup(body) {
     }
   }
 
-  const subComponents = getCachedSheetData("GradeSubComponents", 60);
+  const subComponents = getCachedSheetData("GradeSubComponents", 1800);
 
   const componentsWithSub = components
     .sort((a, b) => {
@@ -6061,10 +6072,10 @@ function handleGetGradeEntryPageData(body) {
   const setupResult = handleGetGradeSetup({ subjectId, academicYearId, semester, userId: body.userId });
   const components = setupResult.data;
 
-  const enrollments = getCachedSheetData("StudentEnrollments", 60).filter(
+  const enrollments = getCachedSheetData("StudentEnrollments", 1800).filter(
     (e) => String(e.ClassID) === String(classId)
   );
-  const students = getCachedSheetData("Students", 120);
+  const students = getCachedSheetData("Students", 1800);
 
   const studentList = enrollments
     .map((e) => {
@@ -6135,13 +6146,13 @@ function handleSaveStudentScores(body) {
 
   // ตรวจสอบคะแนนที่ส่งมาทุกช่อง ต้องไม่ติดลบและไม่เกินคะแนนเต็มของช่องนั้นจริง (กันข้อมูลผิดปกติหลุดเข้าระบบ
   // แม้หน้าเว็บจะจำกัดค่าไว้แล้ว แต่ฝั่ง Server ต้องตรวจซ้ำเสมอ เผื่อมีการยิง request ตรงเข้ามา)
-  const componentsForValidation = getCachedSheetData("GradeComponents", 120).filter(
+  const componentsForValidation = getCachedSheetData("GradeComponents", 1800).filter(
     (c) =>
       String(c.SubjectID) === String(subjectId) &&
       String(c.AcademicYearID) === String(academicYearId) &&
       Number(c.Semester) === Number(semester)
   );
-  const subComponentsForValidation = getCachedSheetData("GradeSubComponents", 60);
+  const subComponentsForValidation = getCachedSheetData("GradeSubComponents", 1800);
 
   for (let i = 0; i < scores.length; i++) {
     const s = scores[i];
@@ -6810,7 +6821,7 @@ function handleGetGradingPeriodStatus() {
  * (ดู handleSubmitFinalResults / handleWithdrawFinalResults) เพื่อไม่ให้เห็นสถานะการส่งผลเก่าค้างอยู่
  */
 function isSemesterSubmitted(subjectId, academicYearId, classId, semester) {
-  return getCachedSheetData("SemesterSubmissions", 60).some(
+  return getCachedSheetData("SemesterSubmissions", 1800).some(
     (r) =>
       String(r.SubjectID) === String(subjectId) &&
       String(r.AcademicYearID) === String(academicYearId) &&
@@ -6823,7 +6834,7 @@ function isSemesterSubmitted(subjectId, academicYearId, classId, semester) {
 // (GradeComponents/GradeSubComponents) ซึ่งใช้ร่วมกันทุกห้องของวิชา/ปีการศึกษา/ภาคเรียนเดียวกัน จึงต้องเช็คว่ามีห้องใดห้องหนึ่ง
 // ส่งผลการเรียนไปแล้วหรือยัง ไม่ใช่เช็คเฉพาะห้องเดียว — 27 ก.ย. 2569
 function isSemesterSubmittedForAnyClass(subjectId, academicYearId, semester) {
-  return getCachedSheetData("SemesterSubmissions", 60).some(
+  return getCachedSheetData("SemesterSubmissions", 1800).some(
     (r) =>
       String(r.SubjectID) === String(subjectId) &&
       String(r.AcademicYearID) === String(academicYearId) &&
@@ -6950,10 +6961,10 @@ function buildFinalizeData(subjectId, academicYearId, classId, userId) {
   const components1 = setup1.data;
   const components2 = setup2.data;
 
-  const allEnrollments = getCachedSheetData("StudentEnrollments", 60).filter(
+  const allEnrollments = getCachedSheetData("StudentEnrollments", 1800).filter(
     (e) => String(e.ClassID) === String(classId)
   );
-  const allStudents = getCachedSheetData("Students", 120);
+  const allStudents = getCachedSheetData("Students", 1800);
 
   const students = allEnrollments
     .map((e) => {
@@ -7016,10 +7027,10 @@ function buildSemester1OnlyData(subjectId, academicYearId, classId, userId) {
   if (setup1.status !== "success") return setup1;
   const components1 = setup1.data;
 
-  const allEnrollments = getCachedSheetData("StudentEnrollments", 60).filter(
+  const allEnrollments = getCachedSheetData("StudentEnrollments", 1800).filter(
     (e) => String(e.ClassID) === String(classId)
   );
-  const allStudents = getCachedSheetData("Students", 120);
+  const allStudents = getCachedSheetData("Students", 1800);
 
   const students = allEnrollments
     .map((e) => {
@@ -7099,13 +7110,13 @@ function getMissingScoreStudents(subjectId, academicYearId, classId, semester) {
   const enrollments = getActiveEnrollments().filter((e) => String(e.ClassID) === String(classId));
   if (enrollments.length === 0) return [];
 
-  const allStudents = getCachedSheetData("Students", 120);
+  const allStudents = getCachedSheetData("Students", 1800);
   const studentInfo = (studentId) => {
     const st = allStudents.find((s) => String(s.StudentID) === String(studentId));
     return st ? (st.PrefixName || "") + (st.FirstName || "") + " " + (st.LastName || "") : String(studentId);
   };
 
-  const components = getCachedSheetData("GradeComponents", 120).filter(
+  const components = getCachedSheetData("GradeComponents", 1800).filter(
     (c) =>
       String(c.SubjectID) === String(subjectId) &&
       String(c.AcademicYearID) === String(academicYearId) &&
@@ -7120,7 +7131,7 @@ function getMissingScoreStudents(subjectId, academicYearId, classId, semester) {
   }
 
   const subComponentsByComponentId = {};
-  getCachedSheetData("GradeSubComponents", 60).forEach((sc) => {
+  getCachedSheetData("GradeSubComponents", 1800).forEach((sc) => {
     const key = String(sc.ComponentID);
     if (!subComponentsByComponentId[key]) subComponentsByComponentId[key] = [];
     subComponentsByComponentId[key].push(sc);
