@@ -1,0 +1,271 @@
+// =====================================================================
+// SupabaseSync.js — ระยะ 1 ของการย้ายไป Supabase (17 ธ.ค. 2569)
+// ดูแผน: claude/supabase-migration-plan.md
+//
+// ไฟล์นี้ "อ่านชีตอย่างเดียว" ไม่เขียน/ไม่แก้ Google Sheets ใดๆ ทั้งสิ้น
+// และไม่ถูกเรียกจากหน้าเว็บ (ไม่มีใน doPost) — รันด้วยมือจากหน้า Apps Script เท่านั้น
+//
+// ต้องตั้ง Script Properties ก่อน (Project Settings > Script Properties):
+//   SUPABASE_URL         = https://bmuocbriuolgkfvevwty.supabase.co
+//   SUPABASE_SECRET_KEY  = กุญแจลับจาก Supabase > Project Settings > API Keys (sb_secret_... หรือ service_role)
+//
+// ฟังก์ชันที่ใช้:
+//   SupabaseSync_0_CheckConnection  ทดสอบการเชื่อมต่อ (อ่านอย่างเดียว)
+//   SupabaseSync_1_LoadAll          คัดลอกข้อมูลทุกชีตไปแทนที่ข้อมูลใน Supabase ทั้งหมด
+//   SupabaseSync_2_Verify           ตรวจเทียบจำนวนแถว + ลายนิ้วมือข้อมูล ชีต ↔ Supabase (อ่านอย่างเดียว)
+// =====================================================================
+
+// ตาราง = ชีตในไฟล์หลัก; คอลัมน์เรียงตามชีต; pk = คอลัมน์ที่ใช้ระบุแถว
+// หัวคอลัมน์ซ้ำในชีต: ช่องก่อนหน้าได้ชื่อ "<ชื่อ>__col<ลำดับคอลัมน์>" (ช่องหลังสุดได้ชื่อเดิม ตรงกับ getSheetData)
+const SB_TABLES = {
+  GradingPeriods: { cols: ["AcademicYearID", "Semester", "StartDateTime", "EndDateTime", "ManualStatus"], pk: ["AcademicYearID", "Semester"] },
+  Users: { cols: ["UserID", "Username", "Password", "FullName", "Position", "ProfileImageURL", "Status", "CreatedDate", "UpdatedDate"], pk: ["UserID"] },
+  Sessions: { cols: ["SessionToken", "UserID", "CreatedAt", "ExpiresAt"], pk: ["SessionToken"] },
+  UserRoles: { cols: ["RoleID", "UserID", "RoleType", "IsDefaultLanding"], pk: ["RoleID"] },
+  AcademicYears: { cols: ["AcademicYearID", "Year", "IsCurrent", "StartDate", "EndDate"], pk: ["AcademicYearID"] },
+  Classes: { cols: ["ClassID", "GradeLevel", "RoomNumber", "AcademicYearID", "HomeroomTeacherUserID", "HomeroomTeacherUserID2", "StudentCount"], pk: ["ClassID"] },
+  Subjects: { cols: ["SubjectID", "SubjectName", "SubjectType", "EvaluationType", "SubjectGroup", "SubjectSubGroup", "Credit", "Hours", "GradeLevel"], pk: ["SubjectID"] },
+  ActivityResults: { cols: ["ActivityResultID", "AcademicYearID", "ClassID", "SubjectID", "StudentID", "Result", "RecordedBy", "RecordedAt"], pk: ["ActivityResultID"] },
+  TeachingAssignments: { cols: ["TeachingAssignmentID", "AcademicYearID", "ClassID", "SubjectID", "TeacherUserID"], pk: ["TeachingAssignmentID"] },
+  Students: { cols: ["StudentID", "CitizenID", "PrefixName", "FirstName", "LastName", "Gender", "BirthDate", "Religion", "FatherName", "MotherName", "PreviousSchool", "PreviousSchoolProvince", "LastGradeLevel", "PhotoURL", "Status", "AdmissionDate"], pk: ["StudentID"] },
+  StudentEnrollments: { cols: ["EnrollmentID", "StudentID", "ClassID", "AcademicYearID", "StudentNumber"], pk: ["EnrollmentID"] },
+  SemesterSubmissions: { cols: ["SubmissionID", "SubjectID", "ClassID", "AcademicYearID", "Semester", "UserID", "Timestamp"], pk: ["SubmissionID"] },
+  GradeComponents: { cols: ["ComponentID", "AcademicYearID", "SubjectID", "Semester", "ComponentType", "ComponentOrder", "ComponentName", "MaxScore"], pk: ["ComponentID"] },
+  GradeSubComponents: { cols: ["SubComponentID", "ComponentID", "SubComponentName", "MaxScore", "OrderIndex"], pk: ["SubComponentID"] },
+  FinalResults: { cols: ["FinalResultID", "StudentID", "SubjectID", "ClassID", "AcademicYearID", "Semester1Raw70", "Semester1Exam30", "Semester1Total100", "Semester2Raw70", "Semester2Exam30", "Semester2Total100", "YearScore100", "GradePoint", "SubmittedByUserID", "SubmittedAt"], pk: ["FinalResultID"] },
+  Pt12Results: { cols: ["Pt12ResultID", "AcademicYearID", "ClassID__col3", "ClassID", "StudentID", "Semester", "ThaiScore", "MathScore", "EnglishScore", "ExperienceScore", "CommentPhysical", "CommentEmotional", "CommentSocial", "CommentIntellectual", "RecordedBy", "RecordedAt"], pk: ["Pt12ResultID"] },
+};
+const SB_SCORES_TABLE = "StudentScores";
+const SB_SCORES_COLS = ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID", "Score"];
+const SB_CHUNK_ROWS = 8000;
+
+// ---------- การเชื่อมต่อ ----------
+function SB_config_() {
+  const p = PropertiesService.getScriptProperties();
+  const url = String(p.getProperty("SUPABASE_URL") || "").trim().replace(/\/+$/, "");
+  const key = String(p.getProperty("SUPABASE_SECRET_KEY") || "").trim();
+  if (!url || !key) throw new Error("ยังไม่ได้ตั้ง Script Properties: SUPABASE_URL และ SUPABASE_SECRET_KEY");
+  return { url: url, key: key };
+}
+
+function SB_headers_(key) {
+  const h = { apikey: key };
+  // กุญแจรูปแบบใหม่ (sb_secret_...) ส่งใน apikey อย่างเดียว; กุญแจแบบเก่า (JWT) ต้องส่ง Authorization ด้วย
+  if (key.indexOf("sb_") !== 0) h.Authorization = "Bearer " + key;
+  return h;
+}
+
+function SB_rpc_(name, args) {
+  const cfg = SB_config_();
+  const res = UrlFetchApp.fetch(cfg.url + "/rest/v1/rpc/" + name, {
+    method: "post",
+    contentType: "application/json",
+    headers: SB_headers_(cfg.key),
+    payload: JSON.stringify(args),
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  const text = res.getContentText();
+  if (code < 200 || code >= 300) throw new Error("Supabase " + name + " ล้มเหลว (" + code + "): " + text.slice(0, 500));
+  return text ? JSON.parse(text) : null;
+}
+
+function SB_upsert_(table, rows) {
+  if (!rows.length) return;
+  const cfg = SB_config_();
+  const res = UrlFetchApp.fetch(cfg.url + "/rest/v1/" + encodeURIComponent(table), {
+    method: "post",
+    contentType: "application/json",
+    headers: Object.assign({ Prefer: "resolution=merge-duplicates,return=minimal" }, SB_headers_(cfg.key)),
+    payload: JSON.stringify(rows),
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  if (code < 200 || code >= 300) throw new Error("Supabase upsert " + table + " ล้มเหลว (" + code + "): " + res.getContentText().slice(0, 500));
+}
+
+// ---------- อ่านชีต (อ่านอย่างเดียว) ----------
+// ค่าทุกช่องแปลงเป็นข้อความแบบเดียวกับที่หน้าเว็บได้รับผ่าน JSON: วันที่ -> ISO (UTC), ตัวเลข/จริงเท็จ -> ข้อความ, ว่าง -> ""
+function SB_cellText_(v) {
+  if (v === null || v === undefined) return "";
+  if (Object.prototype.toString.call(v) === "[object Date]") return isNaN(v.getTime()) ? "" : v.toISOString();
+  return String(v);
+}
+
+function SB_cellType_(v) {
+  if (v === "" || v === null || v === undefined) return "";
+  if (Object.prototype.toString.call(v) === "[object Date]") return "date";
+  return typeof v;
+}
+
+// ชื่อหัวคอลัมน์ตามกติกาหัวซ้ำ (ดู SB_TABLES)
+function SB_headerNames_(headers) {
+  const lastIndex = {};
+  headers.forEach((h, i) => { lastIndex[String(h)] = i; });
+  return headers.map((h, i) => (lastIndex[String(h)] === i ? String(h) : String(h) + "__col" + (i + 1)));
+}
+
+// คืน { rows: [{col: text}], types: {col: Set} } — ข้ามแถวว่างทั้งแถวแบบเดียวกับ getSheetData
+function SB_readValues_(values, label, expectedCols) {
+  if (!values.length) return { rows: [], types: {} };
+  const names = SB_headerNames_(values[0]);
+  const missing = expectedCols.filter((c) => names.indexOf(c) === -1);
+  const extra = names.filter((c) => c !== "" && expectedCols.indexOf(c) === -1);
+  if (missing.length || extra.length) {
+    throw new Error("หัวคอลัมน์ของ " + label + " ไม่ตรงกับตาราง Supabase (ขาด: " + missing.join(",") + " / เกิน: " + extra.join(",") + ")");
+  }
+  const idx = expectedCols.map((c) => names.indexOf(c));
+  const types = {};
+  expectedCols.forEach((c) => { types[c] = {}; });
+  const rows = [];
+  for (let r = 1; r < values.length; r++) {
+    const row = values[r];
+    if (!row.some((cell) => cell !== "" && cell !== null)) continue;
+    const obj = {};
+    expectedCols.forEach((c, k) => {
+      const v = row[idx[k]];
+      obj[c] = SB_cellText_(v);
+      const t = SB_cellType_(v);
+      if (t) types[c][t] = true;
+    });
+    rows.push(obj);
+  }
+  return { rows: rows, types: types };
+}
+
+function SB_checkPk_(rows, pk, label) {
+  const seen = {};
+  for (let i = 0; i < rows.length; i++) {
+    const k = pk.map((c) => rows[i][c]).join("\u0001");
+    if (pk.some((c) => rows[i][c] === "")) throw new Error(label + ": พบแถวที่ " + pk.join("+") + " ว่าง (แถวข้อมูลลำดับที่ " + (i + 1) + ")");
+    if (seen[k]) throw new Error(label + ": พบ " + pk.join("+") + " ซ้ำ = " + k.replace(/\u0001/g, "+"));
+    seen[k] = true;
+  }
+}
+
+function SB_readMainSheet_(table) {
+  const spec = SB_TABLES[table];
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(table);
+  if (!sheet) throw new Error("ไม่พบชีต " + table);
+  const out = SB_readValues_(sheet.getDataRange().getValues(), "ชีต " + table, spec.cols);
+  SB_checkPk_(out.rows, spec.pk, "ชีต " + table);
+  return out;
+}
+
+// คะแนนทั้งหมด = ทุกชีตคะแนนแยกปี/ระดับชั้น + แถวในชีตเดิม StudentScores ที่เป็นปีที่ยังไม่มีชีตแยก
+function SB_readAllScores_() {
+  const rows = [];
+  const types = {};
+  SB_SCORES_COLS.forEach((c) => { types[c] = {}; });
+  const merge = (out) => {
+    out.rows.forEach((r) => rows.push(r));
+    SB_SCORES_COLS.forEach((c) => Object.keys(out.types[c] || {}).forEach((t) => { types[c][t] = true; }));
+  };
+  const configs = getScoreStoreConfigs();
+  const storeYears = {};
+  const perStore = [];
+  configs.forEach((cfg) => {
+    storeYears[String(cfg.AcademicYearID).trim()] = true;
+    const sheet = SpreadsheetApp.openById(String(cfg.SpreadsheetID).trim()).getSheetByName(String(cfg.SheetName).trim());
+    if (!sheet) throw new Error("ไม่พบชีตคะแนน " + cfg.SheetName);
+    const out = SB_readValues_(sheet.getDataRange().getValues(), "ชีตคะแนน " + cfg.SheetName, SB_SCORES_COLS);
+    perStore.push(cfg.SheetName + "=" + out.rows.length);
+    merge(out);
+  });
+  const legacy = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("StudentScores");
+  let legacyExtra = 0;
+  if (legacy) {
+    const out = SB_readValues_(legacy.getDataRange().getValues(), "ชีต StudentScores (เดิม)", SB_SCORES_COLS);
+    const extra = out.rows.filter((r) => !storeYears[String(r.AcademicYearID).trim()]);
+    legacyExtra = extra.length;
+    merge({ rows: extra, types: {} });
+  }
+  SB_checkPk_(rows, ["ScoreID"], "คะแนน");
+  return { rows: rows, types: types, note: perStore.join(", ") + (legacyExtra ? ", ชีตเดิม(ปีที่ไม่มีชีตแยก)=" + legacyExtra : "") };
+}
+
+// ---------- ลายนิ้วมือข้อมูล (ตรงกับ ws_checksum ใน Supabase) ----------
+function SB_rowHash_(cols, row) {
+  const s = cols.map((c) => row[c]).join("\u0001");
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, s, Utilities.Charset.UTF_8);
+  let hex = "";
+  for (let i = 0; i < 8; i++) hex += ((bytes[i] + 256) % 256).toString(16).padStart(2, "0");
+  return BigInt("0x" + hex.slice(0, 15));
+}
+
+function SB_localChecksum_(cols, rows) {
+  let sum = BigInt(0);
+  rows.forEach((r) => { sum += SB_rowHash_(cols, r); });
+  return { n: rows.length, s: sum.toString() };
+}
+
+function SB_remoteChecksum_(table) {
+  const res = SB_rpc_("ws_checksum", { p_table: table, p_filter_col: null, p_filter_vals: null });
+  const r = Array.isArray(res) ? res[0] : res;
+  return { n: Number(r.n), s: String(r.s) };
+}
+
+function SB_saveTypes_(table, types) {
+  const rows = Object.keys(types).map((c) => ({ tbl: table, col: c, types: Object.keys(types[c]).sort().join(","), updated_at: new Date().toISOString() }));
+  SB_upsert_("_ColumnTypes", rows);
+}
+
+// ---------- ฟังก์ชันสำหรับรันด้วยมือ ----------
+function SupabaseSync_0_CheckConnection() {
+  const r = SB_remoteChecksum_("GradingPeriods");
+  Logger.log("เชื่อมต่อ Supabase สำเร็จ — ตาราง GradingPeriods มี " + r.n + " แถว");
+}
+
+function SupabaseSync_1_LoadAll() {
+  const t0 = Date.now();
+  const log = [];
+  // อ่านทุกชีตให้ครบและผ่านการตรวจก่อน แล้วจึงเริ่มส่ง (ถ้าชีตใดผิดรูปแบบ จะไม่ส่งอะไรเลย)
+  const data = {};
+  Object.keys(SB_TABLES).forEach((t) => { data[t] = SB_readMainSheet_(t); });
+  const scores = SB_readAllScores_();
+  log.push("อ่านชีตครบ " + Math.round((Date.now() - t0) / 1000) + " วินาที");
+
+  Object.keys(SB_TABLES).forEach((t) => {
+    const n = SB_rpc_("ws_replace", { p_table: t, p_filter_col: null, p_filter_vals: null, p_rows: data[t].rows });
+    SB_saveTypes_(t, data[t].types);
+    log.push(t + ": " + n + " แถว");
+  });
+
+  // คะแนน: ชุดแรกล้างตารางแล้วใส่, ชุดถัดไปใส่เพิ่ม (กรองด้วย ScoreID ว่าง = ไม่ลบอะไร)
+  let total = 0;
+  for (let i = 0; i < scores.rows.length || i === 0; i += SB_CHUNK_ROWS) {
+    const chunk = scores.rows.slice(i, i + SB_CHUNK_ROWS);
+    const first = i === 0;
+    total += SB_rpc_("ws_replace", {
+      p_table: SB_SCORES_TABLE,
+      p_filter_col: first ? null : "ScoreID",
+      p_filter_vals: first ? null : [],
+      p_rows: chunk,
+    });
+    if (!scores.rows.length) break;
+  }
+  SB_saveTypes_(SB_SCORES_TABLE, scores.types);
+  log.push(SB_SCORES_TABLE + ": " + total + " แถว (" + scores.note + ")");
+  log.push("เสร็จใน " + Math.round((Date.now() - t0) / 1000) + " วินาที — ต่อไปให้รัน SupabaseSync_2_Verify");
+  Logger.log(log.join("\n"));
+  return log;
+}
+
+function SupabaseSync_2_Verify() {
+  const t0 = Date.now();
+  const lines = [];
+  let allOk = true;
+  const check = (table, cols, rows) => {
+    const local = SB_localChecksum_(cols, rows);
+    const remote = SB_remoteChecksum_(table);
+    const ok = local.n === remote.n && local.s === remote.s;
+    if (!ok) allOk = false;
+    lines.push((ok ? "ตรงกัน   " : "ไม่ตรง!! ") + table + " — ชีต " + local.n + " แถว / Supabase " + remote.n + " แถว" + (ok || local.n !== remote.n ? "" : " (จำนวนเท่ากันแต่ค่าบางช่องต่างกัน)"));
+  };
+  Object.keys(SB_TABLES).forEach((t) => check(t, SB_TABLES[t].cols, SB_readMainSheet_(t).rows));
+  check(SB_SCORES_TABLE, SB_SCORES_COLS, SB_readAllScores_().rows);
+  lines.unshift(allOk ? "ผล: ตรงกันทั้งหมด" : "ผล: พบตารางที่ไม่ตรง (ดูบรรทัดที่ขึ้นต้นด้วย ไม่ตรง!!)");
+  lines.push("ใช้เวลา " + Math.round((Date.now() - t0) / 1000) + " วินาที");
+  Logger.log(lines.join("\n"));
+  return { ok: allOk, lines: lines };
+}
