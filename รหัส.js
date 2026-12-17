@@ -1512,6 +1512,7 @@ function handleSetCurrentAcademicYear(academicYearId) {
   sheet.getRange(2, 1, updated.length, headers.length).setValues(updated);
 
   CacheService.getScriptCache().remove("academicYears");
+  invalidateSheetCache("AcademicYears"); // 17 ธ.ค. 2569: แคชชีตที่ใช้ในรายงานรายบุคคล
 
   return { status: "success", message: "ตั้งค่าปีการศึกษาปัจจุบันเรียบร้อยแล้ว" };
 }
@@ -1538,6 +1539,7 @@ function handleAddAcademicYear(body) {
   sheet.appendRow([String(year), Number(year), false, startDate, endDate]);
 
   CacheService.getScriptCache().remove("academicYears");
+  invalidateSheetCache("AcademicYears"); // 17 ธ.ค. 2569: แคชชีตที่ใช้ในรายงานรายบุคคล
 
   return { status: "success", message: "เพิ่มปีการศึกษาเรียบร้อยแล้ว" };
 }
@@ -2593,7 +2595,8 @@ function sortSubjectsForPt06Report(rows) {
 // ถ้าไม่ส่งมา (เรียกดูรายบุคคลตามปกติ) พฤติกรรมเดิมทุกประการ (อ่านชีตสดทุกครั้ง)
 function buildPt06ReportCore(cls, studentId, preloaded) {
   const academicYearId = cls.AcademicYearID;
-  const academicYearsList = preloaded && preloaded.academicYears ? preloaded.academicYears : getSheetData("AcademicYears");
+  // 17 ธ.ค. 2569: ใช้แคช (เดิมอ่านชีต AcademicYears และ Students ทุกคำขอ)
+  const academicYearsList = preloaded && preloaded.academicYears ? preloaded.academicYears : getCachedSheetData("AcademicYears", 120);
   const academicYear = academicYearsList.find((y) => String(y.AcademicYearID) === String(academicYearId));
   const classId = cls.ClassID;
 
@@ -2604,7 +2607,7 @@ function buildPt06ReportCore(cls, studentId, preloaded) {
     return { error: "ไม่พบนักเรียนคนนี้ในห้องเรียนนี้" };
   }
 
-  const studentsList = preloaded && preloaded.students ? preloaded.students : getSheetData("Students");
+  const studentsList = preloaded && preloaded.students ? preloaded.students : getCachedSheetData("Students", 120);
   const student = studentsList.find((s) => String(s.StudentID) === String(studentId));
   if (!student) {
     return { error: "ไม่พบข้อมูลนักเรียนคนนี้ในระบบ" };
@@ -2789,7 +2792,8 @@ function buildPt06ReportCore(cls, studentId, preloaded) {
  * คืนค่า { error: "..." } ถ้าไม่มีสิทธิ์/ไม่พบข้อมูล มิฉะนั้นคืนค่า { academicYear, cls, student, enrollment, subjectRows, gpax }
  */
 function buildHomeroomStudentReportData(userId, classId, studentId, preloaded) {
-  const academicYears = preloaded && preloaded.academicYears ? preloaded.academicYears : getSheetData("AcademicYears");
+  // 17 ธ.ค. 2569: ใช้แคช (เดิมอ่านชีตทุกคำขอ) — .slice() เพราะด้านล่าง sort แบบแก้ array เดิม
+  const academicYears = preloaded && preloaded.academicYears ? preloaded.academicYears : getCachedSheetData("AcademicYears", 120).slice();
   if (!preloaded || !preloaded.academicYears) {
     academicYears.sort((a, b) => String(b.Year).localeCompare(String(a.Year)));
   }
