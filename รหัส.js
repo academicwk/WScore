@@ -220,6 +220,7 @@ function doPost(e) {
   const perfStart = Date.now();
   PERF_MARKS = {};
   REQUEST_JSON_MEMO = {}; // เริ่มว่างทุกคำขอ ไม่ค้างข้ามคำขอ
+  SCORE_STORE_MEMO = {}; // ชีตคะแนนที่เปิดแล้วในคำขอนี้
   SCORE_INDEX_ALLOWED = false; // เปิดเฉพาะ action อ่านอย่างเดียวที่อนุญาต (ตั้งด้านล่างหลังรู้ชื่อ action)
   let perfAction = "";
   let perfUser = "";
@@ -528,6 +529,71 @@ function getSheetData(sheetName) {
     });
 }
 
+// ===== ตัวกลางเลือกชีตคะแนน (Score Store Router) — 17 ธ.ค. 2569 =====
+// แผน: แยกคะแนนเป็นไฟล์ต่อปีการศึกษา + ชีตต่อระดับชั้น (ดู claude/scores-partition-plan.md)
+// สวิตช์ปิด (false) = ใช้ชีต StudentScores เดิมในไฟล์หลักเหมือนเดิมทุกประการ
+// สวิตช์เปิด (true) = อ่าน/เขียนตามชีต ScoreStores ในไฟล์หลัก (คอลัมน์: StoreKey, AcademicYearID, GradeLevel, SpreadsheetID, SheetName)
+//   ห้อง -> (ปี, ระดับชั้น) จากชีต Classes -> ชีตคะแนนของห้องนั้น
+//   เลข ScoreID ใหม่มาจากตัวนับกลาง SCORE_ID_SEQ (Script Properties) ภายใต้ script lock ของการบันทึก
+const SCORES_PARTITION_ENABLED = false;
+let SCORE_STORE_MEMO = null;
+
+function getLegacyScoreStore() {
+  return { key: "", sfx: "", label: "StudentScores", sheet: SS.getSheetByName("StudentScores") };
+}
+
+function getScoreStoreConfigs() {
+  return getCachedSheetData("ScoreStores", 300).filter((r) => String(r.StoreKey || "").trim() !== "");
+}
+
+function openScoreStore(cfg) {
+  const key = String(cfg.StoreKey).trim();
+  if (SCORE_STORE_MEMO && SCORE_STORE_MEMO[key]) return SCORE_STORE_MEMO[key];
+  const sheet = SpreadsheetApp.openById(String(cfg.SpreadsheetID).trim()).getSheetByName(String(cfg.SheetName).trim());
+  if (!sheet) throw new Error("ไม่พบชีตคะแนน " + cfg.SheetName + " (" + key + ")");
+  const store = { key: key, sfx: "@" + key, label: String(cfg.SheetName).trim() + " [" + key + "]", sheet: sheet };
+  if (SCORE_STORE_MEMO) SCORE_STORE_MEMO[key] = store;
+  return store;
+}
+
+function getAllScoreStores() {
+  return getScoreStoreConfigs().map(openScoreStore);
+}
+
+// ชีตคะแนนของห้อง (คืน null ถ้าไม่พบห้องหรือยังไม่ได้ตั้งค่าชีตสำหรับปี/ระดับชั้นนั้น)
+function getScoreStoreForClass(classId) {
+  if (!SCORES_PARTITION_ENABLED) return getLegacyScoreStore();
+  const cls = getCachedSheetData("Classes", 300).find((c) => String(c.ClassID) === String(classId));
+  if (!cls) return null;
+  const cfg = getScoreStoreConfigs().find(
+    (r) =>
+      String(r.AcademicYearID).trim() === String(cls.AcademicYearID).trim() &&
+      String(r.GradeLevel).trim() === String(cls.GradeLevel).trim()
+  );
+  return cfg ? openScoreStore(cfg) : null;
+}
+
+// ชีตที่ต้องค้นตามเงื่อนไข: มีห้อง -> ชีตของห้องนั้น (ถ้าหาห้องไม่เจอ ค้นทุกชีตเพื่อไม่ให้ข้อมูลตกหล่น); ไม่มีห้อง -> ทุกชีต
+function getScoreStoresForCriteria(criteria) {
+  if (criteria && criteria.ClassID !== undefined) {
+    const st = getScoreStoreForClass(criteria.ClassID);
+    if (st) return [st];
+  }
+  return getAllScoreStores();
+}
+
+// จองเลข ScoreID สำหรับแถวใหม่ count แถว (เรียกภายใน script lock ของการบันทึกเท่านั้น)
+// สวิตช์ปิด = ต่อจากเลขสูงสุดในชีตเดิม (เหมือนเดิม)
+function allocateScoreIdStart(count, localMax) {
+  if (!SCORES_PARTITION_ENABLED) return localMax + 1;
+  const props = PropertiesService.getScriptProperties();
+  const cur = Number(props.getProperty("SCORE_ID_SEQ"));
+  if (!(cur > 0)) throw new Error("ยังไม่ได้ตั้งค่าเลขรหัสคะแนน (SCORE_ID_SEQ) กรุณาติดต่อผู้ดูแลระบบ");
+  const start = Math.max(cur, localMax) + 1;
+  props.setProperty("SCORE_ID_SEQ", String(start + count - 1));
+  return start;
+}
+
 /**
  * ค้นหาแถวของ StudentScores ตามเงื่อนไข (เทียบแบบข้อความ) โดยอ่านเฉพาะคอลัมน์ที่ใช้กรองก่อน แล้วค่อยอ่านเฉพาะแถวที่ตรงเงื่อนไข
  * แทนการอ่านทั้งชีตทุกครั้ง (ชีตคะแนนโตตามจำนวนนักเรียน x วิชา x ช่องคะแนน จึงเป็นตัวถ่วงความเร็วหลัก) — 8 ต.ค. 2569
@@ -535,9 +601,23 @@ function getSheetData(sheetName) {
  * countOnly = true จะคืนเฉพาะจำนวนแถว (ไม่อ่านแถวจริง) คืนค่ารูปแบบเดียวกับ getSheetData() คือ array ของ object ตามหัวคอลัมน์
  */
 function getStudentScoresWhere(criteria, countOnly) {
+  // 17 ธ.ค. 2569: ตัวกลางเลือกชีตคะแนน — สวิตช์ปิด = ชีต StudentScores เดิม (ทำงานเหมือนเดิมทุกประการ)
+  if (!SCORES_PARTITION_ENABLED) return getStudentScoresWhereInStore(getLegacyScoreStore(), criteria, countOnly);
+  const stores = getScoreStoresForCriteria(criteria);
+  if (countOnly) {
+    let total = 0;
+    stores.forEach((st) => (total += getStudentScoresWhereInStore(st, criteria, true)));
+    return total;
+  }
+  let all = [];
+  stores.forEach((st) => (all = all.concat(getStudentScoresWhereInStore(st, criteria, false))));
+  return all;
+}
+
+function getStudentScoresWhereInStore(store, criteria, countOnly) {
   const perfT = Date.now();
-  const sheet = SS.getSheetByName("StudentScores");
-  if (!sheet) throw new Error("ไม่พบ Sheet ชื่อ: StudentScores");
+  const sheet = store.sheet;
+  if (!sheet) throw new Error("ไม่พบ Sheet ชื่อ: " + store.label);
   const lastRow = sheet.getLastRow();
   const lastCol = sheet.getLastColumn();
   if (lastRow < 2 || lastCol < 1) return countOnly ? 0 : [];
@@ -546,14 +626,14 @@ function getStudentScoresWhere(criteria, countOnly) {
   const keys = Object.keys(criteria);
   const keyIdx = keys.map((k) => {
     const idx = headers.indexOf(k);
-    if (idx === -1) throw new Error("ไม่พบคอลัมน์ " + k + " ในชีต StudentScores");
+    if (idx === -1) throw new Error("ไม่พบคอลัมน์ " + k + " ในชีต " + store.label);
     return idx;
   });
 
   // 12 ธ.ค. 2569: ใช้ "สารบัญแถวคะแนน" เฉพาะคำขออ่านอย่างเดียวที่อนุญาต (SCORE_INDEX_ACTIONS) และไม่ใช่การนับ
   // คำขอที่มีการเขียน/ตัดสินผล/นับเพื่อกันการลบ จะไม่ผ่านทางนี้เลย (ใช้วิธีอ่านสดด้านล่างเหมือนเดิม)
   if (!countOnly && SCORE_INDEX_ALLOWED) {
-    const viaIndex = tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys);
+    const viaIndex = tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys, store.sfx);
     if (viaIndex) return viaIndex;
   }
 
@@ -660,19 +740,21 @@ const SCORE_INDEX_MERGE_GAP = 1500; // อ่านแถวเกินมา�
 const SCORE_INDEX_CACHE_KEY = "ss_index";
 const SCORE_INDEX_KEY_COLS = ["ClassID", "SubjectID", "AcademicYearID", "Semester"];
 
-function getScoresVersion(cache) {
-  let v = cache.get("ss_ver");
+// sfx = ส่วนต่อท้ายชื่อแคชของแต่ละชีตคะแนน ("" = ชีต StudentScores เดิม, "@<StoreKey>" = ชีตคะแนนที่แยกแล้ว)
+function getScoresVersion(cache, sfx) {
+  const verKey = "ss_ver" + (sfx || "");
+  let v = cache.get(verKey);
   if (!v) {
     v = Utilities.getUuid();
-    cache.put("ss_ver", v, 21600);
+    cache.put(verKey, v, 21600);
   }
   return v;
 }
 
 // เรียกทุกครั้งหลังมีการ "เพิ่มหรือลบแถว" ในชีต StudentScores (ทำให้สารบัญเดิมใช้ไม่ได้ทันที)
-function bumpScoresVersion() {
+function bumpScoresVersion(sfx) {
   try {
-    CacheService.getScriptCache().put("ss_ver", Utilities.getUuid(), 21600);
+    CacheService.getScriptCache().put("ss_ver" + (sfx || ""), Utilities.getUuid(), 21600);
   } catch (err) {
     // ถ้าล้มเหลว สารบัญยังถูกตรวจด้วยจำนวนแถว + ตรวจซ้ำทุกแถว + หมดอายุเอง
   }
@@ -682,9 +764,10 @@ function bumpScoresVersion() {
 // ต่อท้ายสารบัญเดิมด้วยแถวใหม่แทนการทิ้งทั้งชุด (ตำแหน่งแถวเดิมไม่เลื่อน) แล้วจึงเปลี่ยนรหัสรุ่น
 // ถ้าสารบัญเดิมไม่ตรงกับสภาพชีตก่อนเพิ่ม (รุ่น/จำนวนแถว/ScoreID แถวสุดท้าย) จะไม่ต่อท้าย -> ครั้งหน้าสร้างใหม่ทั้งชุดตามปกติ
 // prevLastRow = แถวสุดท้ายก่อนเพิ่ม, prevLastScoreId = ScoreID ของแถวนั้น, newRows = แถวที่เพิ่ม (ลำดับคอลัมน์ตามหัวชีต)
-function appendRowsToScoreIndexes(headers, prevLastRow, prevLastScoreId, newRows) {
+function appendRowsToScoreIndexes(headers, prevLastRow, prevLastScoreId, newRows, sfx) {
+  sfx = sfx || "";
   const cache = CacheService.getScriptCache();
-  const oldVer = cache.get("ss_ver");
+  const oldVer = cache.get("ss_ver" + sfx);
   const newVer = Utilities.getUuid();
   const newLastRow = prevLastRow + newRows.length;
   const newFp = String(newRows[newRows.length - 1][headers.indexOf("ScoreID")]);
@@ -696,8 +779,8 @@ function appendRowsToScoreIndexes(headers, prevLastRow, prevLastScoreId, newRows
   let updated = 0;
   if (oldVer && ci !== -1 && si !== -1 && yi !== -1 && smi !== -1 && sti !== -1) {
     [
-      { key: SCORE_INDEX_CACHE_KEY, cols: [ci, si, yi, smi] },
-      { key: SCORE_INDEX_STU_CACHE_KEY, cols: [ci, sti] },
+      { key: SCORE_INDEX_CACHE_KEY + sfx, cols: [ci, si, yi, smi] },
+      { key: SCORE_INDEX_STU_CACHE_KEY + sfx, cols: [ci, sti] },
     ].forEach((spec) => {
       try {
         const text = readBigSheetCache(cache, spec.key);
@@ -724,7 +807,7 @@ function appendRowsToScoreIndexes(headers, prevLastRow, prevLastScoreId, newRows
     });
   }
   // เปลี่ยนรหัสรุ่นหลังสุดเสมอ (สารบัญที่ไม่ได้ต่อท้าย/สำเนาคอลัมน์ จะถูกมองว่าเก่าทันที)
-  cache.put("ss_ver", newVer, 21600);
+  cache.put("ss_ver" + sfx, newVer, 21600);
   return updated;
 }
 
@@ -748,11 +831,12 @@ function buildScoreIndexMap(keyBlock, offsets) {
   return map;
 }
 
-function getScoreIndex(sheet, headers, lastRow, which) {
+function getScoreIndex(sheet, headers, lastRow, which, sfx) {
   // which: "main" = ห้อง|วิชา|ปี|ภาค, "stu" = ห้อง|รหัสนักเรียน
+  sfx = sfx || "";
   const cache = CacheService.getScriptCache();
-  const ver = getScoresVersion(cache); // อ่านรุ่นก่อนอ่านข้อมูลเสมอ (ถ้ามีการเขียนระหว่างสร้าง สารบัญนี้จะถูกมองว่าเก่า)
-  const cacheKey = which === "stu" ? SCORE_INDEX_STU_CACHE_KEY : SCORE_INDEX_CACHE_KEY;
+  const ver = getScoresVersion(cache, sfx); // อ่านรุ่นก่อนอ่านข้อมูลเสมอ (ถ้ามีการเขียนระหว่างสร้าง สารบัญนี้จะถูกมองว่าเก่า)
+  const cacheKey = (which === "stu" ? SCORE_INDEX_STU_CACHE_KEY : SCORE_INDEX_CACHE_KEY) + sfx;
   // ScoreID ของแถวสุดท้าย: กันกรณีมีคนลบ/เพิ่มแถวด้วยมือจนจำนวนแถวเท่าเดิม
   const fp = String(sheet.getRange(lastRow, 1).getValue());
   const text = readBigSheetCache(cache, cacheKey);
@@ -775,15 +859,16 @@ function getScoreIndex(sheet, headers, lastRow, which) {
   const mainIdx = { ver: ver, lastRow: lastRow, fp: fp, map: buildScoreIndexMap(keyBlock, [off[0], off[1], off[2], off[3]]) };
   const stuIdx = { ver: ver, lastRow: lastRow, fp: fp, map: buildScoreIndexMap(keyBlock, [off[0], off[4]]) };
   try {
-    writeBigSheetCache(cache, SCORE_INDEX_CACHE_KEY, JSON.stringify(mainIdx), SCORE_INDEX_TTL);
-    writeBigSheetCache(cache, SCORE_INDEX_STU_CACHE_KEY, JSON.stringify(stuIdx), SCORE_INDEX_TTL);
+    writeBigSheetCache(cache, SCORE_INDEX_CACHE_KEY + sfx, JSON.stringify(mainIdx), SCORE_INDEX_TTL);
+    writeBigSheetCache(cache, SCORE_INDEX_STU_CACHE_KEY + sfx, JSON.stringify(stuIdx), SCORE_INDEX_TTL);
   } catch (err) {
     // เก็บแคชไม่ได้ ใช้สารบัญนี้เฉพาะคำขอนี้
   }
   return { idx: which === "stu" ? stuIdx : mainIdx, built: true };
 }
 
-function tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys) {
+function tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys, sfx) {
+  sfx = sfx || "";
   try {
     // รูปแบบเงื่อนไขที่รองรับ: (ก) ห้อง+วิชา+ปี(+ภาค) ใช้สารบัญหลัก (ข) ห้อง+รหัสนักเรียน หรือ ห้องอย่างเดียว ใช้สารบัญย่อย
     const hasSem = keys.indexOf("Semester") !== -1;
@@ -795,7 +880,7 @@ function tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys
     if (!isMain && !isStu) return null;
 
     const perfT = Date.now();
-    const got = getScoreIndex(sheet, headers, lastRow, isMain ? "main" : "stu");
+    const got = getScoreIndex(sheet, headers, lastRow, isMain ? "main" : "stu", sfx);
     if (!got) return null;
     perfMark((isMain ? "scoresIndex." : "scoresIndexStu.") + (got.built ? "build" : "hit"), perfT);
 
@@ -847,7 +932,7 @@ function tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys
       for (let c = 0; c < checkIdx.length; c++) {
         if (String(rows[i][checkIdx[c]]) !== wanted[c]) {
           try {
-            CacheService.getScriptCache().removeAll([SCORE_INDEX_CACHE_KEY + "_big", SCORE_INDEX_STU_CACHE_KEY + "_big"]);
+            CacheService.getScriptCache().removeAll([SCORE_INDEX_CACHE_KEY + sfx + "_big", SCORE_INDEX_STU_CACHE_KEY + sfx + "_big"]);
           } catch (e) {
             // ไม่เป็นไร
           }
@@ -874,8 +959,19 @@ function tryScoresWhereViaIndex(sheet, headers, lastRow, lastCol, criteria, keys
  * คืนค่าเป็น array ของ object ที่มีเฉพาะคอลัมน์ที่ขอ (8 ต.ค. 2569)
  */
 function getSheetColumnsData(sheetName, columnNames) {
+  // 17 ธ.ค. 2569: คะแนนที่แยกชีตแล้ว -> รวมจากทุกชีตคะแนน (สวิตช์ปิด = ชีตเดิม ทำงานเหมือนเดิม)
+  if (sheetName === "StudentScores" && SCORES_PARTITION_ENABLED) {
+    let all = [];
+    getAllScoreStores().forEach((st) => {
+      all = all.concat(getSheetColumnsDataFromSheet(st.sheet, st.label, columnNames, true, st.sfx));
+    });
+    return all;
+  }
+  return getSheetColumnsDataFromSheet(SS.getSheetByName(sheetName), sheetName, columnNames, sheetName === "StudentScores", "");
+}
+
+function getSheetColumnsDataFromSheet(sheet, sheetName, columnNames, isScoresSheet, sfx) {
   const perfT = Date.now();
-  const sheet = SS.getSheetByName(sheetName);
   if (!sheet) throw new Error("ไม่พบ Sheet ชื่อ: " + sheetName);
   const lastRow = sheet.getLastRow();
   const lastCol = sheet.getLastColumn();
@@ -889,14 +985,14 @@ function getSheetColumnsData(sheetName, columnNames) {
   });
 
   // 12 ธ.ค. 2569: StudentScores ในคำขออ่านอย่างเดียวที่อนุญาต -> ใช้สำเนาคอลัมน์ที่แคชไว้ (ผูกรุ่นคะแนน + จำนวนแถว)
-  const useScoresColsCache = sheetName === "StudentScores" && SCORE_INDEX_ALLOWED;
+  const useScoresColsCache = isScoresSheet && SCORE_INDEX_ALLOWED;
   let colsCacheVer = null;
   if (useScoresColsCache) {
     try {
       const cacheC = CacheService.getScriptCache();
       // รุ่น = รหัสรุ่นคะแนน + ScoreID ของแถวสุดท้าย (กันกรณีมีคนลบ/เพิ่มแถวด้วยมือจนจำนวนแถวเท่าเดิม)
-      colsCacheVer = getScoresVersion(cacheC) + "#" + String(sheet.getRange(lastRow, 1).getValue()); // อ่านรุ่นก่อนอ่านข้อมูลเสมอ
-      const cachedCols = readBigSheetCache(cacheC, "ss_cols_" + columnNames.join(","));
+      colsCacheVer = getScoresVersion(cacheC, sfx) + "#" + String(sheet.getRange(lastRow, 1).getValue()); // อ่านรุ่นก่อนอ่านข้อมูลเสมอ
+      const cachedCols = readBigSheetCache(cacheC, "ss_cols_" + columnNames.join(",") + sfx);
       if (cachedCols) {
         const decoded = decodeScoresColumns(cachedCols, colsCacheVer, lastRow, columnNames);
         if (decoded) {
@@ -931,7 +1027,7 @@ function getSheetColumnsData(sheetName, columnNames) {
   if (useScoresColsCache && colsCacheVer) {
     try {
       const encoded = encodeScoresColumns(block, offsets, colsCacheVer, lastRow);
-      if (encoded) writeBigSheetCache(CacheService.getScriptCache(), "ss_cols_" + columnNames.join(","), encoded, SCORE_INDEX_TTL);
+      if (encoded) writeBigSheetCache(CacheService.getScriptCache(), "ss_cols_" + columnNames.join(",") + sfx, encoded, SCORE_INDEX_TTL);
     } catch (err) {
       // เก็บแคชไม่ได้ ไม่กระทบผลลัพธ์
     }
@@ -5865,17 +5961,23 @@ function handleDeleteGradeSubComponent(body) {
     }
 
     // 1) ลบแถวคะแนนของช่องนี้ออกจากทุกห้องก่อน (กันคะแนนค้าง) แล้วจึงลบตัวช่อง
-    const scoreSheet = SS.getSheetByName("StudentScores");
-    const scoreData = scoreSheet.getDataRange().getValues();
-    const scoreSubCol = scoreData[0].indexOf("SubComponentID");
-    const scoreRowsToDelete = [];
-    for (let r = 1; r < scoreData.length; r++) {
-      if (String(scoreData[r][scoreSubCol]).trim() === String(subComponentId).trim()) scoreRowsToDelete.push(r + 1);
-    }
-    if (scoreRowsToDelete.length > 0) {
-      deleteSheetRowsDescending(scoreSheet, scoreRowsToDelete);
-      bumpScoresVersion(); // แถวคะแนนถูกลบ สารบัญแถวคะแนนเดิมใช้ไม่ได้
-    }
+    // 17 ธ.ค. 2569: ทำกับทุกชีตคะแนน (สวิตช์ปิด = StudentScores เดิมชีตเดียว เหมือนเดิม)
+    const scoreStoresForDelete = SCORES_PARTITION_ENABLED ? getAllScoreStores() : [getLegacyScoreStore()];
+    let deletedScoreCount = 0;
+    scoreStoresForDelete.forEach((st) => {
+      const scoreSheet = st.sheet;
+      const scoreData = scoreSheet.getDataRange().getValues();
+      const scoreSubCol = scoreData[0].indexOf("SubComponentID");
+      const scoreRowsToDelete = [];
+      for (let r = 1; r < scoreData.length; r++) {
+        if (String(scoreData[r][scoreSubCol]).trim() === String(subComponentId).trim()) scoreRowsToDelete.push(r + 1);
+      }
+      if (scoreRowsToDelete.length > 0) {
+        deleteSheetRowsDescending(scoreSheet, scoreRowsToDelete);
+        bumpScoresVersion(st.sfx); // แถวคะแนนถูกลบ สารบัญแถวคะแนนเดิมใช้ไม่ได้
+      }
+      deletedScoreCount += scoreRowsToDelete.length;
+    });
 
     subSheet.deleteRow(targetRow);
 
@@ -5897,7 +5999,7 @@ function handleDeleteGradeSubComponent(body) {
     }
 
     invalidateSheetCache("GradeSubComponents");
-    return { status: "success", data: { deletedScoreCount: scoreRowsToDelete.length } };
+    return { status: "success", data: { deletedScoreCount: deletedScoreCount } };
   } finally {
     lock.releaseLock();
   }
@@ -6059,7 +6161,12 @@ function handleSaveStudentScores(body) {
     // 2) อ่านคอลัมน์ ComponentID/SubComponentID/Score เฉพาะแถวที่ตรง (อ่านเป็นช่วงแถวที่ติดกัน)
     // 3) เขียนคะแนนที่เปลี่ยน/ลบแถว เป็นช่วงแถวที่ติดกัน แทนการเรียกทีละแถว
     const tStart = Date.now();
-    const sheet = SS.getSheetByName("StudentScores");
+    // 17 ธ.ค. 2569: ชีตคะแนนของห้องนี้ (สวิตช์ปิด = StudentScores เดิม)
+    const scoreStore = getScoreStoreForClass(classId);
+    if (!scoreStore) {
+      return { status: "error", message: "ยังไม่ได้ตั้งค่าชีตคะแนนสำหรับห้องนี้ กรุณาติดต่อนายทะเบียน" };
+    }
+    const sheet = scoreStore.sheet;
     const lastCol = sheet.getLastColumn();
     const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
 
@@ -6067,7 +6174,7 @@ function handleSaveStudentScores(body) {
     headers.forEach((h, i) => (colIndex[h] = i));
     const requiredCols = ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID", "Score"];
     for (let i = 0; i < requiredCols.length; i++) {
-      if (colIndex[requiredCols[i]] === undefined) throw new Error("ไม่พบคอลัมน์ " + requiredCols[i] + " ในชีต StudentScores");
+      if (colIndex[requiredCols[i]] === undefined) throw new Error("ไม่พบคอลัมน์ " + requiredCols[i] + " ในชีต " + scoreStore.label);
     }
 
     const lastRow = sheet.getLastRow();
@@ -6178,6 +6285,9 @@ function handleSaveStudentScores(body) {
       }
     });
 
+    // เลข ScoreID เริ่มต้นของแถวใหม่ — จองก่อนเขียนอะไรลงชีต (ถ้าจองไม่ได้ จะหยุดโดยยังไม่มีการเขียนใดๆ)
+    const firstNewScoreNum = rowsToAppend.length > 0 ? allocateScoreIdStart(rowsToAppend.length, maxScoreNum) : 0;
+
     // --- 3) เขียนกลับเฉพาะ "แถวที่คะแนนเปลี่ยนจริง" โดยรวมแถวที่ติดกันเป็นช่วงเดียว (setValues ครั้งเดียวต่อช่วง) ---
     const changedRows = Object.keys(newScoreByRow)
       .map(Number)
@@ -6198,14 +6308,14 @@ function handleSaveStudentScores(body) {
       .forEach((run) => sheet.deleteRows(run[0], run[1] - run[0] + 1));
 
     // ลบแถวแล้ว -> ตำแหน่งแถวเลื่อน สารบัญแถวคะแนนเดิมใช้ไม่ได้
-    if (rowsToDelete.length > 0) bumpScoresVersion();
+    if (rowsToDelete.length > 0) bumpScoresVersion(scoreStore.sfx);
     // ScoreID ของแถวสุดท้ายก่อนเพิ่มแถว (ใช้ต่อท้ายสารบัญเมื่อไม่มีการลบ)
     const lastScoreIdBeforeAppend = keyBlock.length > 0 ? keyBlock[keyBlock.length - 1][kScoreId] : "";
 
     // เพิ่มแถวใหม่ (คะแนนที่ยังไม่เคยมีมาก่อน) — เลข ScoreID ต่อจากเลขสูงสุดที่อ่านไว้ในขั้นที่ 1
     if (rowsToAppend.length > 0) {
       const newRows = rowsToAppend.map((s, i) => [
-        "SCR" + String(maxScoreNum + i + 1).padStart(6, "0"),
+        "SCR" + String(firstNewScoreNum + i).padStart(6, "0"),
         s.studentId,
         classId,
         subjectId,
@@ -6225,13 +6335,14 @@ function handleSaveStudentScores(body) {
             ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID", "Score"],
             appendAt,
             lastScoreIdBeforeAppend,
-            newRows
+            newRows,
+            scoreStore.sfx
           ); // ลำดับคอลัมน์ตรงกับ newRows ที่เพิ่งเขียน
         } catch (err) {
-          bumpScoresVersion();
+          bumpScoresVersion(scoreStore.sfx);
         }
       } else {
-        bumpScoresVersion();
+        bumpScoresVersion(scoreStore.sfx);
       }
     }
 
