@@ -121,6 +121,10 @@ function ScoresMigration_1_Prepare() {
  * ตั้งค่า SCORE_ID_SEQ = เลข ScoreID สูงสุดในชีตเดิม (ถ้ามากกว่าค่าเดิม)
  */
 function ScoresMigration_2_Copy() {
+  // กันพลาด: หลังเปิดใช้ไฟล์คะแนนแยกแล้ว ห้ามคัดลอกทับ (จะลบคะแนนที่บันทึกหลังสลับ) — 17 ธ.ค. 2569
+  if (SCORES_PARTITION_ENABLED) {
+    throw new Error("ระบบใช้ไฟล์คะแนนแยกอยู่แล้ว ห้ามคัดลอกทับ (คะแนนที่บันทึกหลังสลับจะหาย) — ฟังก์ชันนี้ใช้ก่อนสลับเท่านั้น");
+  }
   const t0 = Date.now();
   const year = SCORES_MIGRATION_YEAR;
   const ss = scoresMigrationGetFile_(year);
