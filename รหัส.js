@@ -532,7 +532,8 @@ function getSheetData(sheetName) {
 // ===== ตัวกลางเลือกชีตคะแนน (Score Store Router) — 17 ธ.ค. 2569 =====
 // แผน: แยกคะแนนเป็นไฟล์ต่อปีการศึกษา + ชีตต่อระดับชั้น (ดู claude/scores-partition-plan.md)
 // สวิตช์ปิด (false) = ใช้ชีต StudentScores เดิมในไฟล์หลักเหมือนเดิมทุกประการ
-// สวิตช์เปิด (true) = อ่าน/เขียนตามชีต ScoreStores ในไฟล์หลัก (คอลัมน์: StoreKey, AcademicYearID, GradeLevel, SpreadsheetID, SheetName)
+// สวิตช์เปิด (true) = อ่าน/เขียนตามตารางตั้งค่าใน Script Properties "SCORE_STORES" (JSON array ของ
+//   { StoreKey, AcademicYearID, GradeLevel, SpreadsheetID, SheetName }) — สร้างโดย ScoresMigration.js ไม่แตะไฟล์หลัก
 //   ห้อง -> (ปี, ระดับชั้น) จากชีต Classes -> ชีตคะแนนของห้องนั้น
 //   เลข ScoreID ใหม่มาจากตัวนับกลาง SCORE_ID_SEQ (Script Properties) ภายใต้ script lock ของการบันทึก
 const SCORES_PARTITION_ENABLED = false;
@@ -543,7 +544,12 @@ function getLegacyScoreStore() {
 }
 
 function getScoreStoreConfigs() {
-  return getCachedSheetData("ScoreStores", 300).filter((r) => String(r.StoreKey || "").trim() !== "");
+  if (SCORE_STORE_MEMO && SCORE_STORE_MEMO.__configs) return SCORE_STORE_MEMO.__configs;
+  const raw = PropertiesService.getScriptProperties().getProperty("SCORE_STORES");
+  const list = raw ? JSON.parse(raw) : [];
+  const configs = list.filter((r) => r && String(r.StoreKey || "").trim() !== "");
+  if (SCORE_STORE_MEMO) SCORE_STORE_MEMO.__configs = configs;
+  return configs;
 }
 
 function openScoreStore(cfg) {
@@ -6327,6 +6333,9 @@ function handleSaveStudentScores(body) {
       ]);
 
       const appendAt = sheet.getLastRow();
+      // ให้แน่ใจว่าชีตมีแถวพอสำหรับต่อท้าย (เพิ่มแถวว่างก่อนเขียน ถ้าไม่พอ) — 17 ธ.ค. 2569
+      const needMaxRows = appendAt + newRows.length;
+      if (sheet.getMaxRows() < needMaxRows) sheet.insertRowsAfter(sheet.getMaxRows(), needMaxRows - sheet.getMaxRows() + 500);
       sheet.getRange(appendAt + 1, 1, newRows.length, 9).setValues(newRows);
       if (rowsToDelete.length === 0 && appendAt === lastRow) {
         // เพิ่มต่อท้ายอย่างเดียว: ต่อท้ายสารบัญเดิม (ภายใน lock) แทนการทิ้งทั้งชุด
