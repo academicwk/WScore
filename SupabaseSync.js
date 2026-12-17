@@ -216,6 +216,33 @@ function SupabaseSync_0_CheckConnection() {
   Logger.log("เชื่อมต่อ Supabase สำเร็จ — ตาราง GradingPeriods มี " + r.n + " แถว");
 }
 
+// ตรวจรูปแบบค่าที่ตั้งไว้ โดยไม่แสดงตัวกุญแจ (แสดงแค่ความยาว/ตัวอักษรที่ผิดปกติ) + ผลตอบกลับจาก Supabase
+function SupabaseSync_0b_Diagnose() {
+  const p = PropertiesService.getScriptProperties();
+  const rawUrl = String(p.getProperty("SUPABASE_URL") || "");
+  const rawKey = String(p.getProperty("SUPABASE_SECRET_KEY") || "");
+  const key = rawKey.trim();
+  const odd = key.replace(/[A-Za-z0-9_\-]/g, "");
+  const lines = [
+    "SUPABASE_URL = [" + rawUrl + "]",
+    "กุญแจ: ยาว " + key.length + " ตัว" + (rawKey.length !== key.length ? " (มีช่องว่าง/ขึ้นบรรทัดหัวท้าย " + (rawKey.length - key.length) + " ตัว — ระบบตัดให้แล้ว)" : ""),
+    "ขึ้นต้นด้วย sb_secret_ : " + (key.indexOf("sb_secret_") === 0 ? "ใช่" : "ไม่ใช่ (ขึ้นต้นด้วย " + key.slice(0, 4) + "...)"),
+    "ตัวอักษรผิดปกติในกุญแจ: " + (odd ? odd.length + " ตัว (รหัส " + odd.split("").map((c) => c.charCodeAt(0)).join(",") + ")" : "ไม่มี"),
+  ];
+  try {
+    const cfg = SB_config_();
+    const res = UrlFetchApp.fetch(cfg.url + "/rest/v1/rpc/ws_cols", {
+      method: "post", contentType: "application/json", headers: SB_headers_(cfg.key),
+      payload: JSON.stringify({ p_table: "GradingPeriods" }), muteHttpExceptions: true,
+    });
+    const h = res.getAllHeaders();
+    lines.push("Supabase ตอบ: " + res.getResponseCode() + " " + (h["sb-error-code"] || "") + " " + res.getContentText().slice(0, 200));
+  } catch (e) {
+    lines.push("เรียก Supabase ไม่ได้: " + e.message);
+  }
+  Logger.log(lines.join("\n"));
+}
+
 function SupabaseSync_1_LoadAll() {
   const t0 = Date.now();
   const log = [];
