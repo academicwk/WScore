@@ -474,7 +474,7 @@ function doPost(e) {
   }
 
   // ส่งตารางที่ถูกแก้ในคำขอนี้ไปสำเนา Supabase ทันที (ระยะ 2.4 — 18 ธ.ค. 2569) ไม่โยน error
-  if (typeof SB_flushDirtyTables === "function") SB_flushDirtyTables();
+  if (typeof SB_flushDirtyTables === "function") SB_flushDirtyTables(perfAction, result);
 
   // เอา perfDetail ออกจากผลลัพธ์ก่อนเสมอ (ข้อมูลภายใน ไม่ส่งกลับหน้าเว็บ)
   let batchDetail = "";
@@ -6027,13 +6027,18 @@ function handleDeleteGradeSubComponent(body) {
     // 17 ธ.ค. 2569: ทำกับทุกชีตคะแนน (สวิตช์ปิด = StudentScores เดิมชีตเดียว เหมือนเดิม)
     const scoreStoresForDelete = SCORES_PARTITION_ENABLED ? getAllScoreStores() : [getLegacyScoreStore()];
     let deletedScoreCount = 0;
+    const sbDeletedScoreIds = [];
     scoreStoresForDelete.forEach((st) => {
       const scoreSheet = st.sheet;
       const scoreData = scoreSheet.getDataRange().getValues();
       const scoreSubCol = scoreData[0].indexOf("SubComponentID");
+      const scoreIdCol = scoreData[0].indexOf("ScoreID");
       const scoreRowsToDelete = [];
       for (let r = 1; r < scoreData.length; r++) {
-        if (String(scoreData[r][scoreSubCol]).trim() === String(subComponentId).trim()) scoreRowsToDelete.push(r + 1);
+        if (String(scoreData[r][scoreSubCol]).trim() === String(subComponentId).trim()) {
+          scoreRowsToDelete.push(r + 1);
+          if (scoreIdCol !== -1) sbDeletedScoreIds.push(String(scoreData[r][scoreIdCol])); // ส่งการลบไปสำเนา Supabase (18 ธ.ค. 2569)
+        }
       }
       if (scoreRowsToDelete.length > 0) {
         deleteSheetRowsDescending(scoreSheet, scoreRowsToDelete);
@@ -6041,6 +6046,7 @@ function handleDeleteGradeSubComponent(body) {
       }
       deletedScoreCount += scoreRowsToDelete.length;
     });
+    if (sbDeletedScoreIds.length && typeof SB_pushScoreChanges === "function") SB_pushScoreChanges([], sbDeletedScoreIds);
 
     subSheet.deleteRow(targetRow);
 
