@@ -10,11 +10,12 @@ const GAS_API_URL = "https://script.google.com/macros/s/AKfycbz-8xNX3j0o__QyrJVg
  *   "off"    = Apps Script อย่างเดียว (ค่าเริ่มต้นของทุก action)
  *   "shadow" = เรียกทั้งสองทางพร้อมกัน ใช้ผลจาก Apps Script เสมอ แล้วบันทึกว่าทางด่วนตรงกันไหม
  *   "fast"   = ใช้ทางด่วน ถ้าทางด่วนตอบไม่ได้ -> กลับไป Apps Script อัตโนมัติ
+ *   "fastcheck" = เหมือน "fast" แต่เรียก Apps Script เบื้องหลังมาเทียบด้วย (ใช้บนเว็บทดลอง ตรวจความถูกต้องต่อเนื่อง)
  * ถอยกลับทันที: ลบชื่อ action ออกจาก FAST_ACTIONS
  * ============================================================ */
 const FAST_API_URL = "/api/fast";
 const FAST_ACTIONS = {
-  getDashboardData: "shadow",
+  getDashboardData: "fastcheck",
 };
 
 async function callFastApi(action, payload) {
@@ -105,6 +106,22 @@ async function callApi(action, payload = {}) {
     const r = await callFastApi(action, payload);
     if (r && !r.__fallback) return r;
     return callGasApi(action, payload);
+  }
+  if (mode === "fastcheck") {
+    const t0 = performance.now();
+    const fast = await callFastApi(action, payload);
+    const msFast = performance.now() - t0;
+    if (fast && !fast.__fallback) {
+      // เทียบกับ Apps Script เบื้องหลัง (ไม่ทำให้หน้าเว็บรอ)
+      const tg = performance.now();
+      callGasApi(action, payload)
+        .then((gas) => fastShadowReport(action, payload, gas, fast, performance.now() - tg, msFast))
+        .catch(() => {});
+      return fast;
+    }
+    const gas = await callGasApi(action, payload);
+    fastShadowReport(action, payload, gas, fast, performance.now() - t0, msFast);
+    return gas;
   }
   if (mode === "shadow") {
     const t0 = performance.now();

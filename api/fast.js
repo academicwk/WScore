@@ -6,6 +6,16 @@ const { runAction, NeedError, FallbackError, HANDLERS } = require("./_engine");
 const SCORE_COLS = ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID", "Score"];
 const MEM = { tables: {}, learned: {} }; // อยู่ได้ตลอดอายุเครื่องที่อุ่นอยู่ (ตรวจรุ่นทุกคำขอ)
 
+// ตารางที่แต่ละ action+บทบาทใช้ (โหลดพร้อมกันในคำขอแรก ไม่ต้องเรียนรู้ทีละตาราง) — ตารางที่ขาดยังโหลดเพิ่มได้เองเหมือนเดิม
+const BASE_TABLES = ["_ColumnTypes", "UserRoles", "AcademicYears", "Students", "StudentEnrollments", "Subjects", "Classes"];
+const DEFAULT_TABLES = {
+  "getDashboardData|SUBJECT_TEACHER": ["TeachingAssignments", "GradeComponents", "GradeSubComponents", "SemesterSubmissions"],
+  "getDashboardData|HOMEROOM_TEACHER": ["TeachingAssignments", "SemesterSubmissions", "Users", "ActivityResults", "Pt12Results"],
+  "getDashboardData|DIRECTOR": ["FinalResults"],
+  "getDashboardData|REGISTRAR": [],
+  "getDashboardData|ASSISTANT_REGISTRAR": [],
+};
+
 function cfg() {
   const url = String(process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
   const key = String(process.env.SUPABASE_SECRET_KEY || "").trim();
@@ -66,7 +76,7 @@ module.exports = async function handler(req, res) {
 
   try {
     const learnedKey = action + "|" + String(body.role || "");
-    const needTables = new Set(["_ColumnTypes"].concat(MEM.learned[learnedKey] || []));
+    const needTables = new Set(BASE_TABLES.concat(DEFAULT_TABLES[learnedKey] || [], MEM.learned[learnedKey] || []));
     const fresh = {};
     const [sess] = await Promise.all([
       rpc("ws_session", { p_token: String(body.token || "") }),
@@ -110,3 +120,4 @@ module.exports = async function handler(req, res) {
     return fallback("error:" + String((e && e.message) || e).slice(0, 120));
   }
 };
+module.exports._mem = MEM; // สำหรับทดสอบ
