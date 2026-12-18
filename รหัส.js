@@ -2318,19 +2318,19 @@ function handleGetDashboardData(body) {
       .map((c) => String(c.ClassID));
     const subjectsForGpax = handleGetSubjects().data;
     const evalTypeByIdForGpax = {};
-    subjectsForGpax.forEach((s) => (evalTypeByIdForGpax[String(s.SubjectID)] = s.EvaluationType));
+    const creditByIdForGpax = {};
+    subjectsForGpax.forEach((s) => {
+      evalTypeByIdForGpax[String(s.SubjectID)] = s.EvaluationType;
+      creditByIdForGpax[String(s.SubjectID)] = Number(s.Credit) || 0;
+    });
     const gradedResultsForGpax = getFinalResultsBySchoolYear(currentYearId).filter(
       (r) =>
         classIdsForGpax.indexOf(String(r.classId)) !== -1 &&
         evalTypeByIdForGpax[String(r.subjectId)] !== "ผ่าน-ไม่ผ่าน (ผ/มผ)"
     );
-    const schoolGpaxForCard =
-      gradedResultsForGpax.length > 0
-        ? (
-            Math.round((gradedResultsForGpax.reduce((sum, r) => sum + r.gradePoint, 0) / gradedResultsForGpax.length) * 100) /
-            100
-          ).toFixed(2)
-        : "ยังไม่มีข้อมูล";
+    // เฉลี่ย GPA (ถ่วงหน่วยกิต) ของนักเรียนแต่ละคน — 18 ธ.ค. 2569
+    const schoolGpaxValue = computeAverageStudentGpa(gradedResultsForGpax, creditByIdForGpax);
+    const schoolGpaxForCard = schoolGpaxValue !== null ? schoolGpaxValue.toFixed(2) : "ยังไม่มีข้อมูล";
 
     return {
       status: "success",
@@ -2493,15 +2493,17 @@ function handleGetHomeroomSummaryPageData(body) {
   const finalResults = getFinalResultsByClass(selectedClassId, currentYearId).filter((r) =>
     gradedSubjectIds.has(String(r.subjectId))
   );
+  const creditBySubjectId = {};
+  subjects.forEach((s) => (creditBySubjectId[String(s.SubjectID)] = Number(s.Credit) || 0));
 
   const studentRows = enrollments
     .map((e) => {
       const st = students.find((s) => String(s.StudentID) === String(e.StudentID)) || {};
       const myFinalResults = finalResults.filter((r) => String(r.studentId) === String(e.StudentID));
-      const gpax =
-        myFinalResults.length > 0
-          ? myFinalResults.reduce((sum, r) => sum + r.gradePoint, 0) / myFinalResults.length
-          : null;
+      // ถ่วงน้ำหนักด้วยหน่วยกิต (18 ธ.ค. 2569)
+      const gpax = computeWeightedGpa(
+        myFinalResults.map((r) => ({ gradePoint: r.gradePoint, credit: creditBySubjectId[String(r.subjectId)] }))
+      );
 
       return {
         studentId: e.StudentID,
@@ -2509,7 +2511,7 @@ function handleGetHomeroomSummaryPageData(body) {
         fullName: (st.PrefixName || "") + (st.FirstName || "") + " " + (st.LastName || ""),
         isActive: isActiveStudentRow(st),
         studentStatus: st.Status || "",
-        gpax: gpax !== null ? Math.round(gpax * 100) / 100 : null,
+        gpax: gpax,
         completedSubjects: myFinalResults.length,
         totalSubjects: totalGradedSubjects,
       };
@@ -2824,10 +2826,8 @@ function buildPt06ReportCore(cls, studentId, preloaded) {
   const gradedCompleted = subjectRows.filter(
     (r) => r.evaluationType !== "ผ่าน-ไม่ผ่าน (ผ/มผ)" && r.gradePoint !== null
   );
-  const gpax =
-    gradedCompleted.length > 0
-      ? Math.round((gradedCompleted.reduce((sum, r) => sum + r.gradePoint, 0) / gradedCompleted.length) * 100) / 100
-      : null;
+  // ถ่วงน้ำหนักด้วยหน่วยกิต (18 ธ.ค. 2569)
+  const gpax = computeWeightedGpa(gradedCompleted.map((r) => ({ gradePoint: r.gradePoint, credit: r.credit })));
 
   return {
     academicYear: academicYear,
@@ -2966,6 +2966,37 @@ function handleGetPt06StudentReportData(body) {
  * อัปเดต (26 ก.ย. 2569): คอลัมน์ "ระดับผลการเรียน" ของกิจกรรมพัฒนาผู้เรียน เปลี่ยนมาใช้ผล ผ/มผ จริงที่นายทะเบียนบันทึกไว้
  * ผ่านหน้า "บันทึกผลกิจกรรมพัฒนาผู้เรียน" (เก็บใน ActivityResults) แทน workaround เดิมที่แปลงจาก gradePoint > 0
  */
+// ===== เกรดเฉลี่ยถ่วงน้ำหนักด้วยหน่วยกิต (18 ธ.ค. 2569 — ผู้ใช้ยืนยัน: GPA ต้องคิดโดยถ่วงน้ำหนัก) =====
+// GPA = Σ(ระดับผลการเรียน × หน่วยกิต) ÷ Σหน่วยกิต ปัดทศนิยม 2 ตำแหน่งตามปกติ
+// items: [{ gradePoint, credit }] — ข้ามรายการที่ไม่มีเกรด หรือหน่วยกิตไม่มากกว่า 0
+function computeWeightedGpa(items) {
+  let sumWeighted = 0;
+  let sumCredit = 0;
+  (items || []).forEach((it) => {
+    if (it.gradePoint === null || it.gradePoint === undefined || it.gradePoint === "") return;
+    const gp = Number(it.gradePoint);
+    const cr = Number(it.credit);
+    if (isNaN(gp) || !(cr > 0)) return;
+    sumWeighted += gp * cr;
+    sumCredit += cr;
+  });
+  return sumCredit > 0 ? Math.round((sumWeighted / sumCredit) * 100) / 100 : null;
+}
+
+// GPAX เฉลี่ยของกลุ่ม (ห้อง/ระดับชั้น/โรงเรียน) = เฉลี่ย GPA (ถ่วงแล้ว) ของนักเรียนแต่ละคน — นักเรียนทุกคนน้ำหนักเท่ากัน
+// results: ผลการเรียน [{ studentId, subjectId, gradePoint }] (กรองเฉพาะวิชาที่ประเมินแบบระดับคะแนนมาแล้ว), creditById: { SubjectID: หน่วยกิต }
+function computeAverageStudentGpa(results, creditById) {
+  const byStudent = {};
+  (results || []).forEach((r) => {
+    const k = String(r.studentId);
+    (byStudent[k] = byStudent[k] || []).push({ gradePoint: r.gradePoint, credit: creditById[String(r.subjectId)] });
+  });
+  const gpas = Object.keys(byStudent)
+    .map((k) => computeWeightedGpa(byStudent[k]))
+    .filter((g) => g !== null);
+  return gpas.length > 0 ? Math.round((gpas.reduce((a, b) => a + b, 0) / gpas.length) * 100) / 100 : null;
+}
+
 function buildPt06PrintRows(subjectRows) {
   const rows = subjectRows.map((s) => {
     const isActivity = s.evaluationType === "ผ่าน-ไม่ผ่าน (ผ/มผ)";
@@ -3011,12 +3042,9 @@ function buildPt06PrintRows(subjectRows) {
   const sumEarnedCredit = (arr) =>
     arr.reduce((sum, r) => sum + (r.gradePoint > 0 ? Number(r.subject.credit) || 0 : 0), 0);
 
-  // GPA: เฉลี่ยเฉพาะวิชาที่ประเมินแบบระดับคะแนน (ไม่รวมกิจกรรมพัฒนาผู้เรียน) และสรุปผลปลายปีแล้ว ตามมาตรฐานเดียวกับ GPAX หน้าจอสรุปข้อมูลประจำชั้น
+  // GPA: เฉพาะวิชาที่ประเมินแบบระดับคะแนน (ไม่รวมกิจกรรมพัฒนาผู้เรียน) และสรุปผลปลายปีแล้ว — ถ่วงน้ำหนักด้วยหน่วยกิต (18 ธ.ค. 2569)
   const gradedRows = rows.filter((r) => !r.isActivity && r.gradePoint !== null && r.gradePoint !== undefined);
-  const gpa =
-    gradedRows.length > 0
-      ? Math.round((gradedRows.reduce((sum, r) => sum + r.gradePoint, 0) / gradedRows.length) * 100) / 100
-      : null;
+  const gpa = computeWeightedGpa(gradedRows.map((r) => ({ gradePoint: r.gradePoint, credit: r.subject.credit })));
 
   return {
     rows: rows,
@@ -4537,10 +4565,12 @@ function handleGetDirectorReportData(body) {
   const subjects = handleGetSubjects().data;
   const subjectGroupById = {};
   const evalTypeById = {};
+  const creditById = {};
   const nonActivitySubjectIds = new Set();
   subjects.forEach((s) => {
     subjectGroupById[String(s.SubjectID)] = s.SubjectGroup || "ไม่ระบุกลุ่มสาระ";
     evalTypeById[String(s.SubjectID)] = s.EvaluationType;
+    creditById[String(s.SubjectID)] = Number(s.Credit) || 0;
     if (s.SubjectType !== "กิจกรรมพัฒนาผู้เรียน") nonActivitySubjectIds.add(String(s.SubjectID));
   });
 
@@ -4551,10 +4581,8 @@ function handleGetDirectorReportData(body) {
   const gradedResults = finalResults.filter((r) => evalTypeById[String(r.subjectId)] !== "ผ่าน-ไม่ผ่าน (ผ/มผ)");
 
   // ----- การ์ดสรุป -----
-  const schoolGpax =
-    gradedResults.length > 0
-      ? Math.round((gradedResults.reduce((sum, r) => sum + r.gradePoint, 0) / gradedResults.length) * 100) / 100
-      : null;
+  // เฉลี่ย GPA (ถ่วงหน่วยกิต) ของนักเรียนแต่ละคน — 18 ธ.ค. 2569
+  const schoolGpax = computeAverageStudentGpa(gradedResults, creditById);
 
   // ----- ความคืบหน้าการส่งผลการเรียน: นับจากคู่ "รายวิชา x ห้องเรียน" ที่ถูกมอบหมายให้สอนจริงในปีนี้ (ไม่รวมกิจกรรมพัฒนาผู้เรียน) -----
   const assignments = getCachedSheetData("TeachingAssignments", 1800).filter(
@@ -4581,10 +4609,7 @@ function handleGetDirectorReportData(body) {
   // ----- GPAX เฉลี่ยแยกตามระดับชั้น (ใช้ภาพรวมทั้งโรงเรียนเสมอ ไม่ขึ้นกับ body.gradeLevel) -----
   const gpaxByGradeLevel = gradeLevelOptions.map((gl) => {
     const rowsOfLevel = gradedResults.filter((r) => String(classGradeLevelMap[String(r.classId)]) === String(gl));
-    const avgGpax =
-      rowsOfLevel.length > 0
-        ? Math.round((rowsOfLevel.reduce((sum, r) => sum + r.gradePoint, 0) / rowsOfLevel.length) * 100) / 100
-        : null;
+    const avgGpax = computeAverageStudentGpa(rowsOfLevel, creditById);
     return { gradeLevel: gl, avgGpax: avgGpax, resultCount: rowsOfLevel.length };
   });
 
