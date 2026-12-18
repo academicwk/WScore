@@ -111,7 +111,8 @@ function SB_headerNames_(headers) {
 }
 
 // คืน { rows: [{col: text}], types: {col: Set} } — ข้ามแถวว่างทั้งแถวแบบเดียวกับ getSheetData
-function SB_readValues_(values, label, expectedCols) {
+// withRow = true: ใส่ "_row" (เลขแถวในชีต) ให้ทางด่วนเรียงข้อมูลเหมือนชีต — 18 ธ.ค. 2569
+function SB_readValues_(values, label, expectedCols, withRow) {
   if (!values.length) return { rows: [], types: {} };
   const names = SB_headerNames_(values[0]);
   const missing = expectedCols.filter((c) => names.indexOf(c) === -1);
@@ -133,6 +134,7 @@ function SB_readValues_(values, label, expectedCols) {
       const t = SB_cellType_(v);
       if (t) types[c][t] = true;
     });
+    if (withRow) obj._row = r + 1;
     rows.push(obj);
   }
   return { rows: rows, types: types };
@@ -152,7 +154,7 @@ function SB_readMainSheet_(table) {
   const spec = SB_TABLES[table];
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(table);
   if (!sheet) throw new Error("ไม่พบชีต " + table);
-  const out = SB_readValues_(sheet.getDataRange().getValues(), "ชีต " + table, spec.cols);
+  const out = SB_readValues_(sheet.getDataRange().getValues(), "ชีต " + table, spec.cols, true);
   SB_checkPk_(out.rows, spec.pk, "ชีต " + table);
   return out;
 }
@@ -321,7 +323,8 @@ function SB_md5Hex_(s) {
 }
 
 function SB_rowsFingerprint_(cols, rows) {
-  return SB_md5Hex_(JSON.stringify(rows.map((r) => cols.map((c) => r[c]))));
+  // รวม "_row" (ถ้ามี) ด้วย: แถวสลับตำแหน่งในชีตก็ต้องซิงก์ลำดับใหม่ — 18 ธ.ค. 2569
+  return SB_md5Hex_(JSON.stringify(rows.map((r) => cols.map((c) => r[c]).concat(r._row === undefined ? [] : [r._row]))));
 }
 
 function SupabaseSync_Tick(force) {
