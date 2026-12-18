@@ -3173,7 +3173,8 @@ function fillPt06Sheet(sheet, student, enrollment, cls, academicYear, printed, m
   const TEMPLATE_LAST_DATA_ROW = 29; // เผื่อไว้ 22 แถว (8-29) ในเทมเพลตต้นฉบับ
   const TEMPLATE_PROVISIONED_ROWS = TEMPLATE_LAST_DATA_ROW - TEMPLATE_FIRST_DATA_ROW + 1;
 
-  const neededRows = printed.rows.length;
+  // +1 = แถว "คิดเป็นร้อยละ" ต่อท้ายรายวิชาสุดท้าย (18 ธ.ค. 2569) — วิชาเต็ม 22 แถวพอดี จะแทรกเพิ่ม 1 แถว
+  const neededRows = printed.rows.length + 1;
   let rowOffset = 0;
   if (neededRows > TEMPLATE_PROVISIONED_ROWS) {
     rowOffset = neededRows - TEMPLATE_PROVISIONED_ROWS;
@@ -3237,6 +3238,18 @@ function fillPt06Sheet(sheet, student, enrollment, cls, academicYear, printed, m
   });
   sheet.getRange(TEMPLATE_FIRST_DATA_ROW, 1, dataRows.length, 16).setValues(dataRows);
 
+  // ----- "คิดเป็นร้อยละ" แถวถัดจากรายวิชาสุดท้าย (ใช้ตารางเดิมของเทมเพลต ไม่แก้ฟอร์ม) — 18 ธ.ค. 2569 -----
+  // ป้ายในช่องรายวิชา (C) ค่าอยู่ใต้คอลัมน์คะแนนรวม (100): I = ภาค 1, L = ภาค 2, O = ปลายปี — ตัวหนาทั้งแถว
+  const pct = printed.percent || {};
+  const pctCell = (v) => (v === null || v === undefined ? "-" : v);
+  const pctRow = TEMPLATE_FIRST_DATA_ROW + dataRows.length;
+  sheet.getRange(pctRow, 3).setValue("คิดเป็นร้อยละ");
+  sheet
+    .getRange(pctRow, 9, 1, 7)
+    .setNumberFormat("0.00")
+    .setValues([[pctCell(pct.sem1), "", "", pctCell(pct.sem2), "", "", pctCell(pct.year)]]);
+  sheet.getRange(pctRow, 3, 1, 14).setFontWeight("bold");
+
   // ปรับย่อขนาดฟอนต์อัตโนมัติเฉพาะคอลัมน์ "รายวิชา" (C:D) ถ้าข้อความยาวเกินความกว้างคอลัมน์จริง
   // (Apps Script ยังไม่มีฟีเจอร์ "Shrink to fit" ให้ใช้ตรงๆ จึงประมาณขนาดฟอนต์จากความยาวตัวอักษรเทียบความกว้างคอลัมน์เอง
   // อ้างอิงขนาดฟอนต์เดิมของเทมเพลตเป็นเพดานสูงสุด ไม่ขยายให้ใหญ่กว่าที่เทมเพลตตั้งไว้)
@@ -3263,14 +3276,6 @@ function fillPt06Sheet(sheet, student, enrollment, cls, academicYear, printed, m
   ]);
   sheet.getRange(36 + rowOffset, 5).setValue(printed.gpa !== null ? printed.gpa : "-");
 
-  // ----- "คิดเป็นร้อยละ" แถว 30 (แถวว่างใต้ตารางวิชา) ใต้คอลัมน์คะแนนรวม (100): I = ภาค 1, L = ภาค 2, O = ปลายปี — 18 ธ.ค. 2569 -----
-  const pct = printed.percent || {};
-  const pctCell = (v) => (v === null || v === undefined ? "-" : v);
-  sheet.getRange(30 + rowOffset, 1).setValue("คิดเป็นร้อยละ");
-  sheet
-    .getRange(30 + rowOffset, 9, 1, 7)
-    .setNumberFormat("0.00")
-    .setValues([[pctCell(pct.sem1), "", "", pctCell(pct.sem2), "", "", pctCell(pct.year)]]);
   // E37 (คุณลักษณะอันพึงประสงค์) / E38 (อ่านคิดวิเคราะห์เขียน) / E39 (ผลกิจกรรมพัฒนาผู้เรียนภาพรวม)
   // ยังไม่มีแหล่งข้อมูลในระบบ (รอโมดูลประเมินคุณลักษณะที่จะพัฒนาในอนาคต) — เว้นว่างไว้ตามที่ตกลงกับผู้ใช้ ไม่เขียนทับค่าเดิมในเทมเพลต
 }
