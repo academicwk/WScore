@@ -3,7 +3,6 @@
 process.env.TZ = "Asia/Bangkok";
 const { runAction, NeedError, FallbackError, HANDLERS } = require("./_engine");
 
-const SCORE_COLS = ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID", "Score"];
 const MEM = { tables: {}, learned: {} }; // อยู่ได้ตลอดอายุเครื่องที่อุ่นอยู่ (ตรวจรุ่นทุกคำขอ)
 
 // ตารางที่แต่ละ action+บทบาทใช้ (โหลดพร้อมกันในคำขอแรก ไม่ต้องเรียนรู้ทีละตาราง) — ตารางที่ขาดยังโหลดเพิ่มได้เองเหมือนเดิม
@@ -49,6 +48,26 @@ async function refresh(names, fresh) {
     else if (!MEM.tables[t] || MEM.tables[t].v !== x.v) throw new FallbackError("version-race:" + t);
     fresh[t] = MEM.tables[t];
   });
+}
+
+// หน้าหลักครูประจำวิชานับคะแนนเฉพาะช่องคะแนนของวิชาที่ตนสอน -> ดึงเฉพาะช่องคะแนนของวิชาเหล่านั้น (ลดข้อมูลมาก ผลเท่าเดิม)
+// คืน null (ไม่กรอง) ถ้าข้อมูลไม่พอ
+function dashboardComponentScope(fresh, userId, classIds) {
+  const ta = fresh.TeachingAssignments, gc = fresh.GradeComponents;
+  if (!ta || !gc) return null;
+  const iT = ta.cols.indexOf("TeacherUserID"), iC = ta.cols.indexOf("ClassID"), iS = ta.cols.indexOf("SubjectID");
+  const gS = gc.cols.indexOf("SubjectID"), gI = gc.cols.indexOf("ComponentID");
+  if (iT < 0 || iC < 0 || iS < 0 || gS < 0 || gI < 0) return null;
+  const want = new Set(classIds.map(String));
+  const subjects = new Set();
+  ta.rows.forEach((r) => {
+    if (String(r[iT]) === userId && want.has(String(r[iC]))) subjects.add(String(r[iS]));
+  });
+  const comps = [];
+  gc.rows.forEach((r) => {
+    if (subjects.has(String(r[gS]))) comps.push(String(r[gI]));
+  });
+  return comps;
 }
 
 function parseBody(req) {
@@ -102,9 +121,10 @@ module.exports = async function handler(req, res) {
             needTables.add(e.need.arg);
             await refresh(Array.from(needTables), fresh);
           } else if (e.need.kind === "scores") {
-            const ids = e.need.arg;
-            const r = await rpc("ws_scores_for_classes", { p_class_ids: ids });
-            scores[ids.join("|")] = { v: r.v, cols: SCORE_COLS, rows: r.rows || [] };
+            const { ids, cols, key } = e.need.arg;
+            const comps = action === "getDashboardData" ? dashboardComponentScope(fresh, String(sess.userId), ids) : null;
+            const r = await rpc("ws_scores_filtered", { p_class_ids: ids, p_component_ids: comps, p_cols: cols });
+            scores[key] = { v: r.v, cols: r.cols, rows: r.rows || [] };
           } else {
             return fallback("need:" + e.need.kind);
           }

@@ -281,8 +281,8 @@ function runActionInner(env, action, body) {
   // คะแนนเฉพาะห้อง: ผู้เรียกกรองตามห้องอยู่แล้ว (ตามคำอธิบายใน Code.gs) -> คืนเฉพาะแถวของห้องที่ขอ
   g.getScoresColumnsForClasses = function (classIds, columnNames) {
     const ids = Array.from(new Set(classIds.map(String))).sort();
-    const key = ids.join("|");
-    if (!env.scores || !Object.prototype.hasOwnProperty.call(env.scores, key)) throw new NeedError("scores", ids);
+    const key = ids.join("|") + "#" + columnNames.join(",");
+    if (!env.scores || !Object.prototype.hasOwnProperty.call(env.scores, key)) throw new NeedError("scores", { ids, cols: columnNames.slice(), key });
     const t = env.scores[key];
     const types = runEnv.types.StudentScores || {};
     const idx = columnNames.map((c) => {
