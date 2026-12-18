@@ -126,8 +126,29 @@ function fastShadowReport(action, payload, gas, fast, msGas, msFast) {
   }).catch(() => {});
 }
 
+// พักทางด่วนชั่วคราว (18 ธ.ค. 2569): เซิร์ฟเวอร์บอกว่าการบันทึกล่าสุดส่งไปสำเนา Supabase ไม่สำเร็จ (_sbStale)
+// -> เบราว์เซอร์นี้อ่านจาก Apps Script ทั้งหมดจนกว่าระบบซิงก์ตามเก็บเสร็จ (นัดไว้ 6 นาที + เผื่อเวลาซิงก์)
+const FAST_HOLD_KEY = "wscore_fast_hold_until";
+const FAST_HOLD_MS = 10 * 60 * 1000;
+function fastHoldActive() {
+  try {
+    return Number(localStorage.getItem(FAST_HOLD_KEY) || 0) > Date.now();
+  } catch (err) {
+    return false;
+  }
+}
+function fastHoldStart() {
+  try {
+    localStorage.setItem(FAST_HOLD_KEY, String(Date.now() + FAST_HOLD_MS));
+  } catch (err) {
+    // เข้าถึง localStorage ไม่ได้ ข้ามได้
+  }
+  fastShowBadge("ทางด่วนพักชั่วคราว (รอข้อมูลซิงก์)", false);
+}
+
 async function callApi(action, payload = {}) {
-  const mode = FAST_ACTIONS[action] || "off";
+  let mode = FAST_ACTIONS[action] || "off";
+  if (mode !== "off" && fastHoldActive()) mode = "off";
   if (mode === "fast") {
     const r = await callFastApi(action, payload);
     if (r && !r.__fallback) return r;
@@ -173,6 +194,12 @@ async function callGasApi(action, payload = {}) {
     body: JSON.stringify({ action, token, ...payload }),
   });
   const result = await response.json();
+
+  // ธงจากเซิร์ฟเวอร์: ส่งไปสำเนา Supabase ไม่สำเร็จ -> พักทางด่วน (เอาธงออกก่อนส่งให้หน้าเว็บ)
+  if (result && result._sbStale) {
+    delete result._sbStale;
+    fastHoldStart();
+  }
 
   // เซสชันหมดอายุ/ไม่ถูกต้อง -> เคลียร์ข้อมูลผู้ใช้งานแล้วเด้งกลับหน้า Login
   if (result && result.sessionExpired) {
