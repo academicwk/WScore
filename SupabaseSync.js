@@ -496,11 +496,32 @@ function SB_markDirty(sheetName) {
   } catch (e) {}
 }
 
-function SB_flushDirtyTables() {
+// คำสั่งบันทึกที่เขียนชีตโดยไม่ผ่าน invalidateSheetCache -> ส่งตารางเหล่านี้ไปทันทีเมื่อบันทึกสำเร็จ (18 ธ.ค. 2569)
+// (ซ้ำกับที่ markDirty แล้วก็ไม่เป็นไร ส่งครั้งเดียว และ ws_merge ไม่เขียนแถวที่ไม่เปลี่ยน)
+const SB_ACTION_TABLES = {
+  addSubject: ["Subjects"],
+  addSubjectsBulk: ["Subjects"],
+  updateSubject: ["Subjects"],
+  deleteSubject: ["Subjects"],
+  savePt12Results: ["Pt12Results"],
+  setGradingPeriod: ["GradingPeriods"],
+  setGradingPeriodManualStatus: ["GradingPeriods"],
+  submitFinalResults: ["FinalResults", "SemesterSubmissions"],
+  withdrawFinalResults: ["FinalResults", "SemesterSubmissions"],
+};
+
+// action/result มาจาก doPost (ไม่ส่งมาก็ได้ = ส่งเฉพาะตารางที่ markDirty ไว้ เหมือนเดิม)
+function SB_flushDirtyTables(action, result) {
   let names = [];
   try {
     names = SB_DIRTY ? Object.keys(SB_DIRTY) : [];
     SB_DIRTY = null;
+    const extra = action && Object.prototype.hasOwnProperty.call(SB_ACTION_TABLES, action) ? SB_ACTION_TABLES[action] : null;
+    if (extra && !(result && result.status === "error")) {
+      extra.forEach((t) => {
+        if (names.indexOf(t) === -1) names.push(t);
+      });
+    }
   } catch (e) {
     return;
   }
