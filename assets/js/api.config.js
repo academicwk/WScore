@@ -4,7 +4,209 @@
  */
 const GAS_API_URL = "https://script.google.com/macros/s/AKfycbz-8xNX3j0o__QyrJVg31eGFR8Mkgj3bUQotmeRCOsDJLUMxNOIu75tPXkuKTH8yubv/exec";
 
+/* ============================================================
+ * ทางด่วน Supabase (ระยะ 2.3 — 18 ธ.ค. 2569) — ใช้บนเว็บทดลองเท่านั้นจนกว่าจะสั่งเปิดจริง
+ * โหมดต่อ action:
+ *   "off"    = Apps Script อย่างเดียว (ค่าเริ่มต้นของทุก action)
+ *   "shadow" = เรียกทั้งสองทางพร้อมกัน ใช้ผลจาก Apps Script เสมอ แล้วบันทึกว่าทางด่วนตรงกันไหม
+ *   "fast"   = ใช้ทางด่วน ถ้าทางด่วนตอบไม่ได้ -> กลับไป Apps Script อัตโนมัติ
+ *   "fastcheck" = เหมือน "fast" แต่เรียก Apps Script เบื้องหลังมาเทียบด้วย (ใช้บนเว็บทดลอง ตรวจความถูกต้องต่อเนื่อง)
+ * ถอยกลับทันที: ลบชื่อ action ออกจาก FAST_ACTIONS
+ * ============================================================ */
+const FAST_API_URL = "/api/fast";
+
+// เว็บจริง vs เว็บทดลอง (18 ธ.ค. 2569): ไฟล์นี้ใช้ร่วมกันทั้งสองสาขา
+// - เว็บทดลอง (โดเมนที่มี -git-supabase-preview-): ใช้โหมดตาม FAST_ACTIONS (fastcheck) + แสดงป้ายมุมซ้ายล่าง
+// - เว็บจริง: ทุกคำสั่งใน FAST_ACTIONS ใช้ FAST_PROD_MODE และไม่แสดงป้าย
+//   "shadow" = ครูเห็นผลจาก Apps Script เหมือนเดิม 100% ทางด่วนทำงานเบื้องหลังเพื่อเก็บผลเทียบ
+//   เปิดทางด่วนจริง: เปลี่ยนเป็น "fastcheck" | ถอยกลับทั้งหมด: เปลี่ยนเป็น "off"
+const FAST_PROD_MODE = "shadow";
+const FAST_IS_PREVIEW = (function () {
+  try {
+    return String(window.location.hostname).indexOf("-git-supabase-preview-") !== -1;
+  } catch (err) {
+    return false;
+  }
+})();
+function fastModeFor(action) {
+  const m = FAST_ACTIONS[action];
+  if (!m) return "off";
+  return FAST_IS_PREVIEW ? m : FAST_PROD_MODE;
+}
+
+const FAST_ACTIONS = {
+  getDashboardData: "fastcheck",
+  getTeacherSubjectsPageData: "fastcheck",
+  getGradeEntryPageData: "fastcheck",
+  getGradingPeriodStatus: "fastcheck",
+  getHomeroomSummaryPageData: "fastcheck",
+  getHomeroomStudentReportData: "fastcheck",
+  // ขยายรอบ 2 (18 ธ.ค. 2569)
+  getAcademicYears: "fastcheck",
+  getSubjects: "fastcheck",
+  getStudents: "fastcheck",
+  getClasses: "fastcheck",
+  getClassesPageData: "fastcheck",
+  getEnrollmentsByClass: "fastcheck",
+  getEnrollmentsPageData: "fastcheck",
+  getAvailableStudents: "fastcheck",
+  getTeachingAssignmentsPageData: "fastcheck",
+  getGradeSetup: "fastcheck",
+  getFinalizePageData: "fastcheck",
+  getGradingPeriods: "fastcheck",
+  getPt12PageData: "fastcheck",
+  getPt06StudentReportData: "fastcheck",
+  getActivityResultsPageData: "fastcheck",
+  getActivityResultMatrix: "fastcheck",
+  getDirectorReportData: "fastcheck",
+  getRegistrarTeacherProgressOverview: "fastcheck",
+  getTeacherProgressDetail: "fastcheck",
+};
+
+async function callFastApi(action, payload) {
+  const token = sessionStorage.getItem("wscore_token") || "";
+  try {
+    const response = await fetch(FAST_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ action, token, ...payload }),
+    });
+    if (!response.ok) return { __fallback: "http-" + response.status };
+    window.__wsFastTiming = response.headers.get("X-WS-Fast") || "";
+    return await response.json();
+  } catch (err) {
+    return { __fallback: "network" };
+  }
+}
+
+// หาจุดแรกที่ผลสองทางต่างกัน (เก็บแค่ตำแหน่ง + ค่าสั้นๆ)
+function fastDiffPath(a, b, path) {
+  if (a === b) return null;
+  const ta = Object.prototype.toString.call(a), tb = Object.prototype.toString.call(b);
+  if (ta !== tb) return path + " : ชนิดต่างกัน " + ta + " / " + tb;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return path + " : จำนวน " + a.length + " / " + b.length;
+    for (let i = 0; i < a.length; i++) {
+      const d = fastDiffPath(a[i], b[i], path + "[" + i + "]");
+      if (d) return d;
+    }
+    return null;
+  }
+  if (a && typeof a === "object") {
+    const keys = Array.from(new Set(Object.keys(a).concat(Object.keys(b))));
+    for (const k of keys) {
+      const d = fastDiffPath(a[k], b[k], path + "." + k);
+      if (d) return d;
+    }
+    return null;
+  }
+  return path + " : " + String(a).slice(0, 60) + " / " + String(b).slice(0, 60);
+}
+
+function fastShowBadge(text, ok) {
+  if (!FAST_IS_PREVIEW) return; // เว็บจริงไม่แสดงป้าย
+  try {
+    let el = document.getElementById("ws-fast-badge");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "ws-fast-badge";
+      el.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99999;padding:4px 10px;border-radius:8px;font:12px Sarabun,sans-serif;color:#fff;opacity:.9;pointer-events:none";
+      document.body.appendChild(el);
+    }
+    el.style.background = ok ? "#15803d" : "#b45309";
+    el.textContent = text;
+  } catch (err) {
+    // ไม่สำคัญ
+  }
+}
+
+function fastShadowReport(action, payload, gas, fast, msGas, msFast) {
+  let equal = false, diff = "";
+  if (!fast || fast.__fallback) {
+    diff = "fallback:" + (fast ? fast.__fallback : "none");
+  } else {
+    const d = fastDiffPath(gas, fast, "$");
+    equal = d === null;
+    diff = d || "timing " + (window.__wsFastTiming || "");
+  }
+  const secs = (ms) => (ms / 1000).toFixed(2);
+  fastShowBadge(
+    "ทางด่วน " + action + ": " + (equal ? "ตรงกัน" : "ไม่ตรง") + " | ทางด่วน " + secs(msFast) + " วิ / Apps Script " + secs(msGas) + " วิ",
+    equal
+  );
+  try {
+    console.info("[ทางด่วน]", action, equal ? "ตรงกัน" : "ไม่ตรง", diff, "fast", msFast, "ms / gas", msGas, "ms");
+  } catch (err) {}
+  fetch("/api/shadow-log", {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({
+      token: sessionStorage.getItem("wscore_token") || "",
+      action, role: payload && payload.role ? payload.role : "", equal, diff, ms_fast: Math.round(msFast), ms_gas: Math.round(msGas),
+    }),
+  }).catch(() => {});
+}
+
+// พักทางด่วนชั่วคราว (18 ธ.ค. 2569): เซิร์ฟเวอร์บอกว่าการบันทึกล่าสุดส่งไปสำเนา Supabase ไม่สำเร็จ (_sbStale)
+// -> เบราว์เซอร์นี้อ่านจาก Apps Script ทั้งหมดจนกว่าระบบซิงก์ตามเก็บเสร็จ (นัดไว้ 6 นาที + เผื่อเวลาซิงก์)
+const FAST_HOLD_KEY = "wscore_fast_hold_until";
+const FAST_HOLD_MS = 10 * 60 * 1000;
+function fastHoldActive() {
+  try {
+    return Number(localStorage.getItem(FAST_HOLD_KEY) || 0) > Date.now();
+  } catch (err) {
+    return false;
+  }
+}
+function fastHoldStart() {
+  try {
+    localStorage.setItem(FAST_HOLD_KEY, String(Date.now() + FAST_HOLD_MS));
+  } catch (err) {
+    // เข้าถึง localStorage ไม่ได้ ข้ามได้
+  }
+  fastShowBadge("ทางด่วนพักชั่วคราว (รอข้อมูลซิงก์)", false);
+}
+
 async function callApi(action, payload = {}) {
+  let mode = fastModeFor(action);
+  if (mode !== "off" && fastHoldActive()) mode = "off";
+  if (mode === "fast") {
+    const r = await callFastApi(action, payload);
+    if (r && !r.__fallback) return r;
+    return callGasApi(action, payload);
+  }
+  if (mode === "fastcheck") {
+    const t0 = performance.now();
+    const fast = await callFastApi(action, payload);
+    const msFast = performance.now() - t0;
+    if (fast && !fast.__fallback) {
+      // เทียบกับ Apps Script เบื้องหลัง (ไม่ทำให้หน้าเว็บรอ)
+      const tg = performance.now();
+      callGasApi(action, payload)
+        .then((gas) => fastShadowReport(action, payload, gas, fast, performance.now() - tg, msFast))
+        .catch(() => {});
+      return fast;
+    }
+    const gas = await callGasApi(action, payload);
+    fastShadowReport(action, payload, gas, fast, performance.now() - t0, msFast);
+    return gas;
+  }
+  if (mode === "shadow") {
+    const t0 = performance.now();
+    let msFast = 0;
+    const fastP = callFastApi(action, payload).then((r) => {
+      msFast = performance.now() - t0;
+      return r;
+    });
+    const gas = await callGasApi(action, payload);
+    const msGas = performance.now() - t0;
+    fastP.then((fast) => fastShadowReport(action, payload, gas, fast, msGas, msFast)).catch(() => {});
+    return gas;
+  }
+  return callGasApi(action, payload);
+}
+
+async function callGasApi(action, payload = {}) {
   const token = sessionStorage.getItem("wscore_token") || "";
 
   const response = await fetch(GAS_API_URL, {
@@ -13,6 +215,12 @@ async function callApi(action, payload = {}) {
     body: JSON.stringify({ action, token, ...payload }),
   });
   const result = await response.json();
+
+  // ธงจากเซิร์ฟเวอร์: ส่งไปสำเนา Supabase ไม่สำเร็จ -> พักทางด่วน (เอาธงออกก่อนส่งให้หน้าเว็บ)
+  if (result && result._sbStale) {
+    delete result._sbStale;
+    fastHoldStart();
+  }
 
   // เซสชันหมดอายุ/ไม่ถูกต้อง -> เคลียร์ข้อมูลผู้ใช้งานแล้วเด้งกลับหน้า Login
   if (result && result.sessionExpired) {
