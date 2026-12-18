@@ -475,6 +475,8 @@ function doPost(e) {
 
   // ส่งตารางที่ถูกแก้ในคำขอนี้ไปสำเนา Supabase ทันที (ระยะ 2.4 — 18 ธ.ค. 2569) ไม่โยน error
   if (typeof SB_flushDirtyTables === "function") SB_flushDirtyTables(perfAction, result);
+  // ส่งไปสำเนาไม่สำเร็จ -> บอกหน้าเว็บให้พักทางด่วนชั่วคราว (ฟิลด์เสริม หน้าเว็บเดิมไม่ได้ใช้ ไม่กระทบ)
+  if (typeof SB_wasStale === "function" && SB_wasStale() && result && typeof result === "object") result._sbStale = true;
 
   // เอา perfDetail ออกจากผลลัพธ์ก่อนเสมอ (ข้อมูลภายใน ไม่ส่งกลับหน้าเว็บ)
   let batchDetail = "";
