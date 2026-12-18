@@ -207,7 +207,7 @@ async function loadStudentReport(classId, studentId) {
   }
 }
 
-// "คิดเป็นร้อยละ" (ถ่วงหน่วยกิต) — null = ยังส่งผลไม่ครบทุกวิชา — 18 ธ.ค. 2569
+// "คิดเป็นร้อยละ" (เฉลี่ยธรรมดา ไม่ถ่วง) — null = ยังส่งผลไม่ครบทุกวิชา — 18 ธ.ค. 2569
 function percentText(value) {
   return value === null || value === undefined ? "-" : Number(value).toFixed(2);
 }

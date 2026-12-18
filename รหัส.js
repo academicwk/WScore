@@ -3087,21 +3087,14 @@ function buildPt06PrintRows(subjectRows) {
   const gradedRows = rows.filter((r) => !r.isActivity && r.gradePoint !== null && r.gradePoint !== undefined);
   const gpa = computeWeightedGpa(gradedRows.map((r) => ({ gradePoint: r.gradePoint, credit: r.subject.credit })));
 
-  // "คิดเป็นร้อยละ" (18 ธ.ค. 2569): Σ(คะแนนรวม 100 × หน่วยกิต) ÷ Σหน่วยกิต ของวิชาที่ประเมินแบบระดับคะแนน (ไม่รวมกิจกรรม)
-  // ถ่วงน้ำหนักแบบเดียวกับ GPA; แสดงเฉพาะเมื่อทุกวิชามีคะแนนรวมของภาคเรียน/ปลายปีนั้นครบ ไม่ครบ = null ("-")
+  // "คิดเป็นร้อยละ" (18 ธ.ค. 2569 ฝ่ายวัดผลสรุป: ไม่ถ่วงน้ำหนัก): Σคะแนนรวม 100 ÷ จำนวนวิชา ของวิชาที่ประเมินแบบระดับคะแนน (ไม่รวมกิจกรรม)
+  // แสดงเฉพาะเมื่อทุกวิชามีคะแนนรวมของภาคเรียน/ปลายปีนั้นครบ ไม่ครบ = null ("-") — ต่างจาก GPA ที่ถ่วงหน่วยกิต
   const scoredRows = rows.filter((r) => !r.isActivity);
   const percentOf = (key) => {
     if (scoredRows.length === 0) return null;
     if (scoredRows.some((r) => r[key] === null || r[key] === undefined || r[key] === "")) return null;
-    let sumWeighted = 0;
-    let sumCreditPct = 0;
-    scoredRows.forEach((r) => {
-      const cr = Number(r.subject.credit);
-      if (!(cr > 0)) return;
-      sumWeighted += Number(r[key]) * cr;
-      sumCreditPct += cr;
-    });
-    return sumCreditPct > 0 ? Math.round((sumWeighted / sumCreditPct) * 100) / 100 : null;
+    const sum = scoredRows.reduce((acc, r) => acc + Number(r[key]), 0);
+    return Math.round((sum / scoredRows.length) * 100) / 100;
   };
   const percent = { sem1: percentOf("sem1Total100"), sem2: percentOf("sem2Total100"), year: percentOf("yearTotal100") };
 
