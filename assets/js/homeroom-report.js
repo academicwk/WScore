@@ -88,8 +88,14 @@ async function generateClassReport(userId, classId) {
     confirmButtonText: "ออกรายงาน",
     cancelButtonText: "ยกเลิก",
     confirmButtonColor: "#268244",
+    // เว็บทดลองเท่านั้น (18 ธ.ค. 2569): ปุ่มทดลองออก PDF แบบเร็ว (แม่แบบสำเร็จรูป) เพื่อเทียบกับแบบเดิม
+    showDenyButton: true,
+    denyButtonText: "ทดลองแบบเร็ว",
+    denyButtonColor: "#2563eb",
   });
-  if (!confirmResult.isConfirmed) return;
+  if (!confirmResult.isConfirmed && !confirmResult.isDenied) return;
+  const pdfMode = confirmResult.isDenied ? "multi" : "classic";
+  const pdfStartedAt = Date.now();
 
   Swal.fire({
     title: "กำลังสร้างรายงาน (อาจใช้เวลาสักครู่)...",
@@ -97,16 +103,17 @@ async function generateClassReport(userId, classId) {
     didOpen: () => Swal.showLoading(),
   });
   try {
-    const result = await callApi("generateHomeroomClassReport", { userId, classId });
+    const result = await callApi("generateHomeroomClassReport", { userId, classId, pdfMode });
     Swal.close();
     if (result.status === "success") {
       downloadPdfFromBase64(result.data.base64, result.data.fileName);
       Swal.fire({
         icon: "success",
         title: "สร้างรายงานสำเร็จ (" + result.data.studentCount + " คน)",
+        text:
+          (result.data.pdfEngine === "multi" ? "แบบเร็ว" : "แบบเดิม") +
+          " ใช้เวลา " + ((Date.now() - pdfStartedAt) / 1000).toFixed(1) + " วินาที",
         confirmButtonColor: "#268244",
-        timer: 1500,
-        showConfirmButton: false,
       });
     } else {
       Swal.fire({ icon: "error", title: "ไม่สำเร็จ", text: result.message, confirmButtonColor: "#268244" });
