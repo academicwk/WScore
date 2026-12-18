@@ -3,7 +3,7 @@
 process.env.TZ = "Asia/Bangkok";
 const { runAction, NeedError, FallbackError, HANDLERS } = require("./_engine");
 
-const MEM = { tables: {}, learned: {} }; // อยู่ได้ตลอดอายุเครื่องที่อุ่นอยู่ (ตรวจรุ่นทุกคำขอ)
+const MEM = { tables: {}, learned: {}, cold: true }; // อยู่ได้ตลอดอายุเครื่องที่อุ่นอยู่ (ตรวจรุ่นทุกคำขอ)
 
 // ตารางที่แต่ละ action+บทบาทใช้ (โหลดพร้อมกันในคำขอแรก ไม่ต้องเรียนรู้ทีละตาราง) — ตารางที่ขาดยังโหลดเพิ่มได้เองเหมือนเดิม
 const BASE_TABLES = ["_ColumnTypes", "UserRoles", "AcademicYears", "Students", "StudentEnrollments", "Subjects", "Classes"];
@@ -44,7 +44,10 @@ async function refresh(names, fresh) {
   names.forEach((t) => {
     const x = res[t];
     if (!x) throw new FallbackError("missing-table:" + t);
-    if (x.rows) MEM.tables[t] = { v: x.v, cols: x.cols, rows: x.rows };
+    if (x.rows) {
+      MEM.tables[t] = { v: x.v, cols: x.cols, rows: x.rows };
+      MEM.fetchedTables = (MEM.fetchedTables || 0) + 1;
+    }
     else if (!MEM.tables[t] || MEM.tables[t].v !== x.v) throw new FallbackError("version-race:" + t);
     fresh[t] = MEM.tables[t];
   });
@@ -81,9 +84,17 @@ function parseBody(req) {
 
 module.exports = async function handler(req, res) {
   const t0 = Date.now();
+  const marks = [];
+  let tm = t0;
+  const mark = (label) => {
+    const now = Date.now();
+    marks.push(label + "=" + (now - tm));
+    tm = now;
+  };
   res.setHeader("Cache-Control", "no-store");
   const send = (obj, note) => {
-    res.setHeader("X-WS-Fast", note + ";" + (Date.now() - t0) + "ms");
+    res.setHeader("X-WS-Fast", note + ";" + (Date.now() - t0) + "ms;" + marks.join(",") + (MEM.cold ? ";cold" : ""));
+    MEM.cold = false;
     res.status(200).json(obj);
   };
   const fallback = (reason) => send({ __fallback: reason }, "fallback:" + reason);
@@ -101,6 +112,8 @@ module.exports = async function handler(req, res) {
       rpc("ws_session", { p_token: String(body.token || "") }),
       refresh(Array.from(needTables), fresh),
     ]);
+    mark("db1(" + (MEM.fetchedTables || 0) + "t)");
+    MEM.fetchedTables = 0;
     // ไม่พบ session ในสำเนา -> ไม่ตัดสินเอง ให้ Apps Script ตัดสิน (ครูจะไม่ถูกเด้งออกเพราะระบบใหม่)
     if (!sess || !sess.userId) return fallback("no-session");
     const exp = new Date(sess.expiresAt).getTime();
@@ -113,10 +126,12 @@ module.exports = async function handler(req, res) {
       delete reqBody.token;
       try {
         const result = runAction({ tables: fresh, scores }, action, reqBody);
+        mark("run");
         MEM.learned[learnedKey] = Array.from(needTables);
         return send(result, "ok");
       } catch (e) {
         if (e instanceof NeedError) {
+          mark("run-need");
           if (e.need.kind === "table") {
             needTables.add(e.need.arg);
             await refresh(Array.from(needTables), fresh);
@@ -125,6 +140,7 @@ module.exports = async function handler(req, res) {
             const comps = action === "getDashboardData" ? dashboardComponentScope(fresh, String(sess.userId), ids) : null;
             const r = await rpc("ws_scores_filtered", { p_class_ids: ids, p_component_ids: comps, p_cols: cols });
             scores[key] = { v: r.v, cols: r.cols, rows: r.rows || [] };
+            mark("scores" + (r.rows ? r.rows.length : 0));
           } else {
             return fallback("need:" + e.need.kind);
           }

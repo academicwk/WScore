@@ -27,6 +27,7 @@ async function callFastApi(action, payload) {
       body: JSON.stringify({ action, token, ...payload }),
     });
     if (!response.ok) return { __fallback: "http-" + response.status };
+    window.__wsFastTiming = response.headers.get("X-WS-Fast") || "";
     return await response.json();
   } catch (err) {
     return { __fallback: "network" };
@@ -80,7 +81,7 @@ function fastShadowReport(action, payload, gas, fast, msGas, msFast) {
   } else {
     const d = fastDiffPath(gas, fast, "$");
     equal = d === null;
-    diff = d || "";
+    diff = d || "timing " + (window.__wsFastTiming || "");
   }
   const secs = (ms) => (ms / 1000).toFixed(2);
   fastShowBadge(
