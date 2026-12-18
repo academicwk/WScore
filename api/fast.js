@@ -141,6 +141,11 @@ module.exports = async function handler(req, res) {
             const r = await rpc("ws_scores_filtered", { p_class_ids: ids, p_component_ids: comps, p_cols: cols });
             scores[key] = { v: r.v, cols: r.cols, rows: r.rows || [] };
             mark("scores" + (r.rows ? r.rows.length : 0));
+          } else if (e.need.kind === "scoresWhere") {
+            const { criteria, key } = e.need.arg;
+            const r = await rpc("ws_scores_where", { p_criteria: criteria });
+            scores[key] = { v: r.v, rows: r.rows || [] };
+            mark("where" + (r.rows ? r.rows.length : 0));
           } else {
             return fallback("need:" + e.need.kind);
           }

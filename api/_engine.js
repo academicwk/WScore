@@ -76,12 +76,21 @@ function parseTypes(colTypesTable) {
 }
 
 // ตาราง Supabase -> ค่าแบบ getValues() ของชีต (แถวหัว + แถวข้อมูล)
+// "_s" (ถ้ามี) = รายชื่อคอลัมน์ในแถวนั้นที่ในชีตเป็นข้อความ -> คืนเป็นข้อความตามเดิม ไม่แปลงชนิด
 function tableToValues(name, table, typesByTable) {
   const types = typesByTable[name] || {};
-  const header = table.cols.map((c) => c.replace(/__col\d+$/, ""));
+  const sIdx = table.cols.indexOf("_s");
+  const dataCols = table.cols.filter((c, i) => i !== sIdx);
+  const header = dataCols.map((c) => c.replace(/__col\d+$/, ""));
   const values = [header];
   table.rows.forEach((r) => {
-    values.push(r.map((v, i) => restoreValue(v, types[table.cols[i]])));
+    const flags = sIdx >= 0 && r[sIdx] ? String(r[sIdx]).split(",") : null;
+    const out = [];
+    table.cols.forEach((c, i) => {
+      if (i === sIdx) return;
+      out.push(flags && flags.indexOf(c) !== -1 ? (r[i] === null || r[i] === undefined ? "" : r[i]) : restoreValue(r[i], types[c]));
+    });
+    values.push(out);
   });
   return values;
 }
@@ -241,9 +250,16 @@ function formatDate(d, tz, fmt) {
 // ---------- รันหนึ่งคำขอ ----------
 // env = { tables: {name: {v, cols, rows}}, scores: {classKey: rows} | null }
 // คืน { result } หรือโยน NeedError / FallbackError
+// เรียกแบบเดียวกับ switch ใน doPost ทุกตัวอักษร
 const HANDLERS = {
   getDashboardData: (g, body) => g.handleGetDashboardData(body),
+  getTeacherSubjectsPageData: (g, body) => g.handleGetTeacherSubjectsPageData(body.userId),
+  getGradeEntryPageData: (g, body) => g.handleGetGradeEntryPageData(body),
+  getGradingPeriodStatus: (g) => g.handleGetGradingPeriodStatus(),
+  getHomeroomSummaryPageData: (g, body) => g.handleGetHomeroomSummaryPageData(body),
+  getHomeroomStudentReportData: (g, body) => g.handleGetHomeroomStudentReportData(body),
 };
+const SCORE_COLS = ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID", "Score"];
 
 function runAction(env, action, body) {
   if (!HANDLERS[action]) throw new FallbackError("action-not-supported");
@@ -303,7 +319,25 @@ function runActionInner(env, action, body) {
     });
     return out;
   };
-  ["getStudentScoresWhere", "getAllScoreStores", "getScoreStoresForCriteria", "openScoreStore"].forEach((fn) => {
+  // คะแนนตามเงื่อนไข (เทียบแบบข้อความ เหมือน getStudentScoresWhere) — แถวครบทุกคอลัมน์ เรียงตาม ScoreID
+  g.getStudentScoresWhere = function (criteria, countOnly) {
+    const crit = {};
+    Object.keys(criteria || {}).forEach((k) => {
+      if (SCORE_COLS.indexOf(k) === -1) throw new FallbackError("score-criteria:" + k);
+      crit[k] = String(criteria[k]);
+    });
+    const key = "where:" + JSON.stringify(Object.keys(crit).sort().map((k) => [k, crit[k]]));
+    if (!env.scores || !Object.prototype.hasOwnProperty.call(env.scores, key)) throw new NeedError("scoresWhere", { criteria: crit, key });
+    const t = env.scores[key];
+    if (countOnly) return t.rows.length;
+    const types = runEnv.types.StudentScores || {};
+    return t.rows.map((r) => {
+      const obj = {};
+      SCORE_COLS.forEach((c, i) => (obj[c] = restoreValue(r[i], types[c])));
+      return obj;
+    });
+  };
+  ["getAllScoreStores", "getScoreStoresForCriteria", "openScoreStore", "getStudentScoresWhereInStore"].forEach((fn) => {
     g[fn] = () => {
       throw new FallbackError("scores:" + fn);
     };
