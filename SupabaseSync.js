@@ -17,6 +17,7 @@
 //   SupabaseSync_4_StopAutoSync     ปิดซิงก์อัตโนมัติ
 //   SupabaseSync_5_Status           ดูผลซิงก์รอบล่าสุด
 //   SupabaseSync_Tick               งานซิงก์ 1 รอบ (ตัวตั้งเวลาเรียกเอง; กดรันเองก็ได้ ไม่มีผลเสีย)
+//   SB_pushSessionCreated / SB_pushSessionDeleted  ส่ง session ไป Supabase ทันทีตอน login/logout (เรียกจาก Code.gs; ไม่โยน error เด็ดขาด)
 // =====================================================================
 
 // ตาราง = ชีตในไฟล์หลัก; คอลัมน์เรียงตามชีต; pk = คอลัมน์ที่ใช้ระบุแถว
@@ -110,7 +111,8 @@ function SB_headerNames_(headers) {
 }
 
 // คืน { rows: [{col: text}], types: {col: Set} } — ข้ามแถวว่างทั้งแถวแบบเดียวกับ getSheetData
-function SB_readValues_(values, label, expectedCols) {
+// withRow = true: ใส่ "_row" (เลขแถวในชีต) ให้ทางด่วนเรียงข้อมูลเหมือนชีต — 18 ธ.ค. 2569
+function SB_readValues_(values, label, expectedCols, withRow) {
   if (!values.length) return { rows: [], types: {} };
   const names = SB_headerNames_(values[0]);
   const missing = expectedCols.filter((c) => names.indexOf(c) === -1);
@@ -132,6 +134,7 @@ function SB_readValues_(values, label, expectedCols) {
       const t = SB_cellType_(v);
       if (t) types[c][t] = true;
     });
+    if (withRow) obj._row = r + 1;
     rows.push(obj);
   }
   return { rows: rows, types: types };
@@ -151,7 +154,7 @@ function SB_readMainSheet_(table) {
   const spec = SB_TABLES[table];
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(table);
   if (!sheet) throw new Error("ไม่พบชีต " + table);
-  const out = SB_readValues_(sheet.getDataRange().getValues(), "ชีต " + table, spec.cols);
+  const out = SB_readValues_(sheet.getDataRange().getValues(), "ชีต " + table, spec.cols, true);
   SB_checkPk_(out.rows, spec.pk, "ชีต " + table);
   return out;
 }
@@ -320,7 +323,8 @@ function SB_md5Hex_(s) {
 }
 
 function SB_rowsFingerprint_(cols, rows) {
-  return SB_md5Hex_(JSON.stringify(rows.map((r) => cols.map((c) => r[c]))));
+  // รวม "_row" (ถ้ามี) ด้วย: แถวสลับตำแหน่งในชีตก็ต้องซิงก์ลำดับใหม่ — 18 ธ.ค. 2569
+  return SB_md5Hex_(JSON.stringify(rows.map((r) => cols.map((c) => r[c]).concat(r._row === undefined ? [] : [r._row]))));
 }
 
 function SupabaseSync_Tick(force) {
@@ -415,4 +419,47 @@ function SupabaseSync_5_Status() {
   const on = ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === SB_TICK_HANDLER);
   Logger.log("ซิงก์อัตโนมัติ: " + (on ? "เปิดอยู่" : "ปิดอยู่") + "\nรอบล่าสุด: " +
     (PropertiesService.getScriptProperties().getProperty(SB_LAST_KEY) || "ยังไม่เคยซิงก์"));
+}
+
+// =====================================================================
+// ส่งทันที (ระยะ 2.2 — 18 ธ.ค. 2569)
+// เรียกจาก Code.gs หลังเขียนชีตสำเร็จแล้ว — ฟังก์ชันกลุ่มนี้ "ไม่โยน error ไม่ว่ากรณีใด"
+// ถ้าส่งไม่สำเร็จ: ตั้งธง sb_down 5 นาที (ระหว่างนั้นข้ามการส่ง ไม่ให้คำขอของครูรอ Supabase ซ้ำๆ)
+// ข้อมูลที่ส่งไม่สำเร็จจะถูกซิงก์ทุก 5 นาทีเก็บตกให้เอง
+// =====================================================================
+const SB_DOWN_KEY = "sb_down";
+
+function SB_tryPush_(label, fn) {
+  try {
+    const p = PropertiesService.getScriptProperties();
+    if (!p.getProperty("SUPABASE_URL") || !p.getProperty("SUPABASE_SECRET_KEY")) return false;
+    if (CacheService.getScriptCache().get(SB_DOWN_KEY)) return false;
+    fn();
+    return true;
+  } catch (e) {
+    try { CacheService.getScriptCache().put(SB_DOWN_KEY, "1", 300); } catch (e2) {}
+    try { console.error("SupabaseSync push " + label + ": " + (e && e.message)); } catch (e3) {}
+    return false;
+  }
+}
+
+function SB_delete_(table, col, value) {
+  const cfg = SB_config_();
+  const res = UrlFetchApp.fetch(cfg.url + "/rest/v1/" + encodeURIComponent(table) + "?" + encodeURIComponent(col) + "=eq." + encodeURIComponent(value), {
+    method: "delete",
+    headers: Object.assign({ Prefer: "return=minimal" }, SB_headers_(cfg.key)),
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  if (code < 200 || code >= 300) throw new Error("Supabase delete " + table + " ล้มเหลว (" + code + "): " + res.getContentText().slice(0, 300));
+}
+
+function SB_pushSessionCreated(token, userId, createdIso, expiresIso) {
+  return SB_tryPush_("session+", () =>
+    SB_upsert_("Sessions", [{ SessionToken: String(token), UserID: String(userId), CreatedAt: String(createdIso), ExpiresAt: String(expiresIso) }])
+  );
+}
+
+function SB_pushSessionDeleted(token) {
+  return SB_tryPush_("session-", () => SB_delete_("Sessions", "SessionToken", String(token)));
 }
