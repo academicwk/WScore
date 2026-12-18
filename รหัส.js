@@ -1370,6 +1370,8 @@ function createSession(userId) {
   const expiresAt = new Date(now.getTime() + SESSION_DURATION_MS);
 
   SS.getSheetByName("Sessions").appendRow([token, userId, now.toISOString(), expiresAt.toISOString()]);
+  // ส่ง session ไป Supabase ทันที (ระยะ 2.2 — 18 ธ.ค. 2569) ไม่โยน error; ส่งไม่สำเร็จ ซิงก์ทุก 5 นาทีเก็บตกให้
+  if (typeof SB_pushSessionCreated === "function") SB_pushSessionCreated(token, userId, now.toISOString(), expiresAt.toISOString());
 
   return token;
 }
@@ -1383,6 +1385,8 @@ function handleLogout(body) {
     CacheService.getScriptCache().remove("session_" + token);
     const rowIndex = findRowIndexByColumnValue("Sessions", "SessionToken", token);
     if (rowIndex !== -1) SS.getSheetByName("Sessions").deleteRow(rowIndex);
+    // ลบ session ใน Supabase ทันทีด้วย (ระยะ 2.2 — 18 ธ.ค. 2569) ไม่โยน error
+    if (typeof SB_pushSessionDeleted === "function") SB_pushSessionDeleted(token);
   }
   return { status: "success" };
 }
