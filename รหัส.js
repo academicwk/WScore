@@ -3355,14 +3355,19 @@ function handleGenerateHomeroomClassReport(body) {
 
   const reportsFolder = DriveApp.getFolderById(getPt06ReportsFolderId());
   const templateFile = DriveApp.getFileById(PT06_TEMPLATE_FILE_ID);
+  // ทดลอง (18 ธ.ค. 2569): pdfMode "multi" = ใช้แม่แบบสำเร็จรูป (PdfMulti.js) ไม่ต้องคัดลอกแผ่นทีละคน — ใช้ไม่ได้ = วิธีเดิม
+  const multi =
+    body.pdfMode === "multi" && typeof pdfMultiPrepare_ === "function"
+      ? pdfMultiPrepare_(PT06_TEMPLATE_FILE_ID, fileName, reportsFolder, perStudent.length)
+      : null;
   let pdfT = Date.now(); // จับเวลาขั้นสร้าง PDF ลง PerfLog (18 ธ.ค. 2569)
-  const copyFile = templateFile.makeCopy(fileName, reportsFolder);
-  perfMark("pdf.copyFile", pdfT);
+  const copyFile = multi ? multi.copyFile : templateFile.makeCopy(fileName, reportsFolder);
+  if (!multi) perfMark("pdf.copyFile", pdfT);
 
   try {
     pdfT = Date.now();
-    const reportSs = SpreadsheetApp.openById(copyFile.getId());
-    perfMark("pdf.open", pdfT);
+    const reportSs = multi ? multi.reportSs : SpreadsheetApp.openById(copyFile.getId());
+    if (!multi) perfMark("pdf.open", pdfT);
     pdfT = Date.now();
     const templateSheet = reportSs.getSheets()[0];
     const templateSheetName = templateSheet.getName();
@@ -3374,9 +3379,11 @@ function handleGenerateHomeroomClassReport(body) {
       baseSubjectFontSize: templateSheet.getRange(8, 3).getFontSize() || 10,
     };
     const t1 = Date.now();
-    const sheets = perStudent.map((entry, idx) =>
-      idx === 0 ? templateSheet : templateSheet.copyTo(reportSs).setName(templateSheetName + "_" + (idx + 1))
-    );
+    const sheets = multi
+      ? multi.sheets
+      : perStudent.map((entry, idx) =>
+          idx === 0 ? templateSheet : templateSheet.copyTo(reportSs).setName(templateSheetName + "_" + (idx + 1))
+        );
     perfMark("pdf.copySheets", pdfT);
     pdfT = Date.now();
     Logger.log("ปถ.06 ทั้งห้อง: คัดลอกชีต " + sheets.length + " แผ่น ใช้เวลา " + (Date.now() - t1) + " ms");
@@ -3417,7 +3424,7 @@ function handleGenerateHomeroomClassReport(body) {
 
     return {
       status: "success",
-      data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: base64, studentCount: perStudent.length },
+      data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: base64, studentCount: perStudent.length, pdfEngine: multi ? "multi" : "classic" },
     };
   } finally {
     pdfT = Date.now();
@@ -3593,14 +3600,19 @@ function handleGeneratePt06ClassReport(body) {
 
   const reportsFolder = DriveApp.getFolderById(getPt06ReportsFolderId());
   const templateFile = DriveApp.getFileById(PT06_TEMPLATE_FILE_ID);
+  // ทดลอง (18 ธ.ค. 2569): pdfMode "multi" = ใช้แม่แบบสำเร็จรูป (PdfMulti.js) ไม่ต้องคัดลอกแผ่นทีละคน — ใช้ไม่ได้ = วิธีเดิม
+  const multi =
+    body.pdfMode === "multi" && typeof pdfMultiPrepare_ === "function"
+      ? pdfMultiPrepare_(PT06_TEMPLATE_FILE_ID, fileName, reportsFolder, perStudent.length)
+      : null;
   let pdfT = Date.now(); // จับเวลาขั้นสร้าง PDF ลง PerfLog (18 ธ.ค. 2569)
-  const copyFile = templateFile.makeCopy(fileName, reportsFolder);
-  perfMark("pdf.copyFile", pdfT);
+  const copyFile = multi ? multi.copyFile : templateFile.makeCopy(fileName, reportsFolder);
+  if (!multi) perfMark("pdf.copyFile", pdfT);
 
   try {
     pdfT = Date.now();
-    const reportSs = SpreadsheetApp.openById(copyFile.getId());
-    perfMark("pdf.open", pdfT);
+    const reportSs = multi ? multi.reportSs : SpreadsheetApp.openById(copyFile.getId());
+    if (!multi) perfMark("pdf.open", pdfT);
     pdfT = Date.now();
     const templateSheet = reportSs.getSheets()[0];
     const templateSheetName = templateSheet.getName();
@@ -3612,9 +3624,11 @@ function handleGeneratePt06ClassReport(body) {
       baseSubjectFontSize: templateSheet.getRange(8, 3).getFontSize() || 10,
     };
     const t1 = Date.now();
-    const sheets = perStudent.map((entry, idx) =>
-      idx === 0 ? templateSheet : templateSheet.copyTo(reportSs).setName(templateSheetName + "_" + (idx + 1))
-    );
+    const sheets = multi
+      ? multi.sheets
+      : perStudent.map((entry, idx) =>
+          idx === 0 ? templateSheet : templateSheet.copyTo(reportSs).setName(templateSheetName + "_" + (idx + 1))
+        );
     perfMark("pdf.copySheets", pdfT);
     pdfT = Date.now();
     Logger.log("ปถ.06 ทั้งห้อง: คัดลอกชีต " + sheets.length + " แผ่น ใช้เวลา " + (Date.now() - t1) + " ms");
@@ -3655,7 +3669,7 @@ function handleGeneratePt06ClassReport(body) {
 
     return {
       status: "success",
-      data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: base64, studentCount: perStudent.length },
+      data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: base64, studentCount: perStudent.length, pdfEngine: multi ? "multi" : "classic" },
     };
   } finally {
     pdfT = Date.now();
