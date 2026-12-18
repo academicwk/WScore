@@ -18,7 +18,8 @@
 
 const FA_URL_DEFAULT = "https://w-score.timtaram.ac.th/api/fast";
 const FA_STATE_KEY = "FAST_AUDIT_STATE";
-const FA_TIME_BUDGET_MS = 4.5 * 60 * 1000;
+const FA_TIME_BUDGET_MS = 3.5 * 60 * 1000; // เผื่อกรณีช้า (บางหน้าในระบบเดิมใช้ >1 นาที) ไม่ให้ชนเพดาน 6 นาที
+const FA_WATCHDOG_MS = 7 * 60 * 1000; // ตั้งรอบถัดไปตั้งแต่ต้นรอบ: ถ้ารอบนี้ถูกตัดกลางคัน รอบถัดไปยังเริ่มเอง
 const FA_BATCH = 8;
 const FA_HANDLER = "FastAudit_Run";
 
@@ -276,7 +277,26 @@ function FastAudit_Run() {
   const st = faState_();
   if (!st || st.done || st.stopped) return "ไม่มีงานค้าง";
   const t0 = Date.now();
+  // ตั้งรอบถัดไปไว้ก่อน (กันรอบนี้ถูก Google ตัดเพราะเกิน 6 นาที แล้วงานหยุดเงียบ)
+  ScriptApp.newTrigger(FA_HANDLER).timeBased().after(FA_WATCHDOG_MS).create();
   st.runs++;
+  st.skipIdx = st.skipIdx || [];
+  st.killCount = st.killCount || {};
+  // รอบก่อนถูกตัดระหว่างทำกรณีใด: ครั้งแรกลองใหม่, ถูกตัดซ้ำที่เดิม -> ข้ามกรณีนั้น (นับเป็นผิดพลาด)
+  if (st.inFlight !== null && st.inFlight !== undefined) {
+    const k = String(st.inFlight);
+    st.killCount[k] = (st.killCount[k] || 0) + 1;
+    if (st.killCount[k] >= 2 && st.skipIdx.indexOf(st.inFlight) === -1) {
+      st.skipIdx.push(st.inFlight);
+      st.err++;
+      st.lastError = "กรณีที่ " + st.inFlight + " ทำให้รอบเกินเวลา 2 ครั้ง -> ข้าม";
+    }
+    st.inFlight = null;
+  }
+  // ลบบัตรผ่านที่ค้างจากรอบที่ถูกตัด
+  (st.tokens || []).forEach((tk) => faSessionDelete_(tk));
+  st.tokens = [];
+  faSaveState_(st);
   const url = PropertiesService.getScriptProperties().getProperty("FAST_AUDIT_URL") || FA_URL_DEFAULT;
   const cases = faBuildCases_();
   st.total = cases.length;
@@ -293,12 +313,26 @@ function FastAudit_Run() {
   };
 
   const tokens = {};
-  const tokenFor = (u) => tokens[u] || (tokens[u] = faSessionCreate_(u));
+  const tokenFor = (u) => {
+    if (!tokens[u]) {
+      tokens[u] = faSessionCreate_(u);
+      st.tokens.push(tokens[u]);
+      faSaveState_(st);
+    }
+    return tokens[u];
+  };
   try {
     while (st.cursor < cases.length && Date.now() - t0 < FA_TIME_BUDGET_MS) {
-      const batch = cases.slice(st.cursor, st.cursor + FA_BATCH);
       const items = [];
-      batch.forEach((c) => {
+      let i = st.cursor;
+      while (i < cases.length && items.length < FA_BATCH && Date.now() - t0 < FA_TIME_BUDGET_MS) {
+        if (st.skipIdx.indexOf(i) !== -1) {
+          i++;
+          continue;
+        }
+        const c = cases[i];
+        st.inFlight = i;
+        faSaveState_(st);
         const body = Object.assign({}, c.p, { userId: c.u });
         const tg = Date.now();
         try {
@@ -311,7 +345,9 @@ function FastAudit_Run() {
             st.lastError = c.a + " " + c.u + ": " + e;
           }
         }
-      });
+        i++;
+      }
+      st.inFlight = null;
       const reqs = items.map((it) => ({
         url: url,
         method: "post",
@@ -354,14 +390,16 @@ function FastAudit_Run() {
       } catch (e) {
         st.lastError = "บันทึกผลลง _ShadowLog ไม่สำเร็จ: " + e;
       }
-      st.cursor += batch.length;
+      st.cursor = i;
       faSaveState_(st);
     }
   } finally {
     handleGetGradeSetup = origSetup;
     Object.keys(tokens).forEach((u) => faSessionDelete_(tokens[u]));
+    st.tokens = [];
   }
 
+  faDeleteTriggers_(); // จบรอบปกติ: ยกเลิกตัวกันตาย แล้วตั้งรอบถัดไปในอีก 1 นาที
   if (st.cursor >= cases.length) {
     st.done = true;
     st.finishedAt = new Date().toISOString();
