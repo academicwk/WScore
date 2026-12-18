@@ -4,7 +4,124 @@
  */
 const GAS_API_URL = "https://script.google.com/macros/s/AKfycbz-8xNX3j0o__QyrJVg31eGFR8Mkgj3bUQotmeRCOsDJLUMxNOIu75tPXkuKTH8yubv/exec";
 
+/* ============================================================
+ * ทางด่วน Supabase (ระยะ 2.3 — 18 ธ.ค. 2569) — ใช้บนเว็บทดลองเท่านั้นจนกว่าจะสั่งเปิดจริง
+ * โหมดต่อ action:
+ *   "off"    = Apps Script อย่างเดียว (ค่าเริ่มต้นของทุก action)
+ *   "shadow" = เรียกทั้งสองทางพร้อมกัน ใช้ผลจาก Apps Script เสมอ แล้วบันทึกว่าทางด่วนตรงกันไหม
+ *   "fast"   = ใช้ทางด่วน ถ้าทางด่วนตอบไม่ได้ -> กลับไป Apps Script อัตโนมัติ
+ * ถอยกลับทันที: ลบชื่อ action ออกจาก FAST_ACTIONS
+ * ============================================================ */
+const FAST_API_URL = "/api/fast";
+const FAST_ACTIONS = {
+  getDashboardData: "shadow",
+};
+
+async function callFastApi(action, payload) {
+  const token = sessionStorage.getItem("wscore_token") || "";
+  try {
+    const response = await fetch(FAST_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ action, token, ...payload }),
+    });
+    if (!response.ok) return { __fallback: "http-" + response.status };
+    return await response.json();
+  } catch (err) {
+    return { __fallback: "network" };
+  }
+}
+
+// หาจุดแรกที่ผลสองทางต่างกัน (เก็บแค่ตำแหน่ง + ค่าสั้นๆ)
+function fastDiffPath(a, b, path) {
+  if (a === b) return null;
+  const ta = Object.prototype.toString.call(a), tb = Object.prototype.toString.call(b);
+  if (ta !== tb) return path + " : ชนิดต่างกัน " + ta + " / " + tb;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return path + " : จำนวน " + a.length + " / " + b.length;
+    for (let i = 0; i < a.length; i++) {
+      const d = fastDiffPath(a[i], b[i], path + "[" + i + "]");
+      if (d) return d;
+    }
+    return null;
+  }
+  if (a && typeof a === "object") {
+    const keys = Array.from(new Set(Object.keys(a).concat(Object.keys(b))));
+    for (const k of keys) {
+      const d = fastDiffPath(a[k], b[k], path + "." + k);
+      if (d) return d;
+    }
+    return null;
+  }
+  return path + " : " + String(a).slice(0, 60) + " / " + String(b).slice(0, 60);
+}
+
+function fastShowBadge(text, ok) {
+  try {
+    let el = document.getElementById("ws-fast-badge");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "ws-fast-badge";
+      el.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99999;padding:4px 10px;border-radius:8px;font:12px Sarabun,sans-serif;color:#fff;opacity:.9;pointer-events:none";
+      document.body.appendChild(el);
+    }
+    el.style.background = ok ? "#15803d" : "#b45309";
+    el.textContent = text;
+  } catch (err) {
+    // ไม่สำคัญ
+  }
+}
+
+function fastShadowReport(action, payload, gas, fast, msGas, msFast) {
+  let equal = false, diff = "";
+  if (!fast || fast.__fallback) {
+    diff = "fallback:" + (fast ? fast.__fallback : "none");
+  } else {
+    const d = fastDiffPath(gas, fast, "$");
+    equal = d === null;
+    diff = d || "";
+  }
+  const secs = (ms) => (ms / 1000).toFixed(2);
+  fastShowBadge(
+    "ทางด่วน " + action + ": " + (equal ? "ตรงกัน" : "ไม่ตรง") + " | ทางด่วน " + secs(msFast) + " วิ / Apps Script " + secs(msGas) + " วิ",
+    equal
+  );
+  try {
+    console.info("[ทางด่วน]", action, equal ? "ตรงกัน" : "ไม่ตรง", diff, "fast", msFast, "ms / gas", msGas, "ms");
+  } catch (err) {}
+  fetch("/api/shadow-log", {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({
+      token: sessionStorage.getItem("wscore_token") || "",
+      action, role: payload && payload.role ? payload.role : "", equal, diff, ms_fast: Math.round(msFast), ms_gas: Math.round(msGas),
+    }),
+  }).catch(() => {});
+}
+
 async function callApi(action, payload = {}) {
+  const mode = FAST_ACTIONS[action] || "off";
+  if (mode === "fast") {
+    const r = await callFastApi(action, payload);
+    if (r && !r.__fallback) return r;
+    return callGasApi(action, payload);
+  }
+  if (mode === "shadow") {
+    const t0 = performance.now();
+    let msFast = 0;
+    const fastP = callFastApi(action, payload).then((r) => {
+      msFast = performance.now() - t0;
+      return r;
+    });
+    const gas = await callGasApi(action, payload);
+    const msGas = performance.now() - t0;
+    fastP.then((fast) => fastShadowReport(action, payload, gas, fast, msGas, msFast)).catch(() => {});
+    return gas;
+  }
+  return callGasApi(action, payload);
+}
+
+async function callGasApi(action, payload = {}) {
   const token = sessionStorage.getItem("wscore_token") || "";
 
   const response = await fetch(GAS_API_URL, {

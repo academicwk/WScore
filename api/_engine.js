@@ -1,0 +1,326 @@
+// =====================================================================
+// W-Score ทางด่วน (ระยะ 2.3 — 18 ธ.ค. 2569)
+// รันโค้ด Code.gs (รหัส.js) "ตัวจริง" ใน Node โดยให้ชีตเป็นสำเนาจาก Supabase (อ่านอย่างเดียว)
+// - ตรรกะ/สิทธิ์/รูปแบบผลลัพธ์ = Code.gs ทุกตัวอักษร (ไม่ได้เขียนใหม่)
+// - ข้อมูลที่ยังไม่ได้โหลด -> โยน NeedError แล้วตัวเรียก (fast.js) โหลดเพิ่มและรันใหม่
+// - การเขียนใดๆ / บริการที่ไม่รองรับ -> โยน FallbackError -> หน้าเว็บกลับไปเรียก Apps Script
+// =====================================================================
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const crypto = require("crypto");
+
+// ทุกสัญญาณถูกจดไว้ใน CURRENT_SIGNALS ด้วย เผื่อโค้ด Code.gs มี try/catch กลืน error ไว้ (จะไม่ใช้ผลลัพธ์ที่ได้แบบนั้น)
+let CURRENT_SIGNALS = null;
+class NeedError extends Error {
+  constructor(kind, arg) {
+    super("NEED:" + kind + ":" + JSON.stringify(arg));
+    this.need = { kind, arg };
+    if (CURRENT_SIGNALS) CURRENT_SIGNALS.push(this);
+  }
+}
+class FallbackError extends Error {
+  constructor(reason) {
+    super("FALLBACK:" + reason);
+    this.fallback = reason;
+    if (CURRENT_SIGNALS) CURRENT_SIGNALS.push(this);
+  }
+}
+
+let COMPILED = null;
+function codeScript() {
+  if (COMPILED) return COMPILED;
+  const file = path.join(__dirname, "..", "รหัส.js");
+  const src = fs.readFileSync(file, "utf8");
+  COMPILED = new vm.Script(
+    src + "\n;this.__ws = { ACTION_ROLES: (typeof ACTION_ROLES !== 'undefined' ? ACTION_ROLES : null) };",
+    { filename: "Code.gs" }
+  );
+  return COMPILED;
+}
+
+// ---------- แปลงข้อความใน Supabase กลับเป็นชนิดเดิมของชีต (ตาม _ColumnTypes) ----------
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+function restoreValue(text, types) {
+  if (text === null || text === undefined) return "";
+  if (text === "") return "";
+  if (!types) return text;
+  const hasNum = types.number, hasDate = types.date, hasBool = types.boolean, hasStr = types.string;
+  if (hasDate && ISO_RE.test(text)) {
+    const d = new Date(text);
+    if (!isNaN(d.getTime())) return d;
+  }
+  if (hasBool && (text === "true" || text === "false")) return text === "true";
+  if (hasNum) {
+    const n = Number(text);
+    if (!hasStr) return isNaN(n) ? text : n;
+    if (!isNaN(n) && String(n) === text) return n;
+  }
+  return text;
+}
+
+function parseTypes(colTypesTable) {
+  // { tbl: { col: {number:true,...} } }
+  const out = {};
+  if (!colTypesTable) return out;
+  const ci = colTypesTable.cols;
+  const iT = ci.indexOf("tbl"), iC = ci.indexOf("col"), iY = ci.indexOf("types");
+  colTypesTable.rows.forEach((r) => {
+    const t = r[iT], c = r[iC];
+    out[t] = out[t] || {};
+    const set = {};
+    String(r[iY] || "").split(",").filter(Boolean).forEach((x) => (set[x] = true));
+    out[t][c] = set;
+  });
+  return out;
+}
+
+// ตาราง Supabase -> ค่าแบบ getValues() ของชีต (แถวหัว + แถวข้อมูล)
+function tableToValues(name, table, typesByTable) {
+  const types = typesByTable[name] || {};
+  const header = table.cols.map((c) => c.replace(/__col\d+$/, ""));
+  const values = [header];
+  table.rows.forEach((r) => {
+    values.push(r.map((v, i) => restoreValue(v, types[table.cols[i]])));
+  });
+  return values;
+}
+
+// ---------- ชีตแบบอ่านอย่างเดียว ----------
+function readOnly(what) {
+  return () => {
+    throw new FallbackError("write:" + what);
+  };
+}
+function makeSheet(name, values) {
+  const width = values.length ? values[0].length : 0;
+  const cell = (r, c) => {
+    const row = values[r - 1];
+    if (!row) return "";
+    const v = row[c - 1];
+    return v === undefined || v === null ? "" : v;
+  };
+  const sheet = {
+    getName: () => name,
+    getLastRow: () => values.length,
+    getLastColumn: () => width,
+    getMaxRows: () => Math.max(values.length, 1000),
+    getMaxColumns: () => Math.max(width, 26),
+    getDataRange: () => sheet.getRange(1, 1, Math.max(values.length, 1), Math.max(width, 1)),
+    getRange: (r, c, nr, nc) => {
+      if (typeof r === "string") throw new FallbackError("a1-range");
+      nr = nr || 1;
+      nc = nc || 1;
+      const range = {
+        getValue: () => cell(r, c),
+        getValues: () => {
+          const out = [];
+          for (let i = 0; i < nr; i++) {
+            const row = [];
+            for (let j = 0; j < nc; j++) row.push(cell(r + i, c + j));
+            out.push(row);
+          }
+          return out;
+        },
+        getDisplayValues: () => range.getValues().map((row) => row.map((v) => (v instanceof Date ? v.toString() : String(v)))),
+        getNumRows: () => nr,
+        getNumColumns: () => nc,
+        getRow: () => r,
+        getColumn: () => c,
+      };
+      ["setValue", "setValues", "clear", "clearContent", "setNumberFormat", "setFontWeight", "insertCheckboxes", "setBackground", "setNote", "merge"].forEach(
+        (m) => (range[m] = readOnly("range." + m))
+      );
+      return range;
+    },
+    createTextFinder: () => {
+      throw new FallbackError("textfinder");
+    },
+  };
+  ["appendRow", "deleteRow", "deleteRows", "insertRowsAfter", "insertRowBefore", "insertRowAfter", "deleteColumns", "setFrozenRows", "clear", "clearContents", "hideSheet", "setName"].forEach(
+    (m) => (sheet[m] = readOnly("sheet." + m))
+  );
+  return sheet;
+}
+
+// ---------- บริการของ Apps Script แบบจำลอง ----------
+function makeServices(env) {
+  const store = {};
+  const cache = {
+    get: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    getAll: (ks) => {
+      const o = {};
+      ks.forEach((k) => {
+        if (Object.prototype.hasOwnProperty.call(store, k)) o[k] = store[k];
+      });
+      return o;
+    },
+    put: (k, v) => {
+      store[k] = String(v);
+    },
+    putAll: (o) => Object.keys(o).forEach((k) => (store[k] = String(o[k]))),
+    remove: (k) => delete store[k],
+    removeAll: (ks) => ks.forEach((k) => delete store[k]),
+  };
+  const mainSS = {
+    getId: () => "MAIN",
+    getSheetByName: (name) => {
+      const t = env.tables[name];
+      if (!t) throw new NeedError("table", name);
+      if (!env.sheetMemo[name]) env.sheetMemo[name] = makeSheet(name, tableToValues(name, t, env.types));
+      return env.sheetMemo[name];
+    },
+    getSheets: () => {
+      throw new FallbackError("getSheets");
+    },
+    insertSheet: readOnly("insertSheet"),
+    deleteSheet: readOnly("deleteSheet"),
+  };
+  const fallback = (what) => () => {
+    throw new FallbackError(what);
+  };
+  return {
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => mainSS,
+      openById: fallback("openById"),
+      create: readOnly("create"),
+      flush: () => {},
+    },
+    CacheService: { getScriptCache: () => cache, getUserCache: () => cache, getDocumentCache: () => cache },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: () => null,
+        getProperties: () => ({}),
+        setProperty: readOnly("setProperty"),
+        deleteProperty: readOnly("deleteProperty"),
+      }),
+    },
+    LockService: {
+      getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {}, hasLock: () => true }),
+    },
+    Utilities: {
+      getUuid: () => crypto.randomUUID(),
+      sleep: () => {},
+      formatDate: (d, tz, fmt) => formatDate(d, tz, fmt),
+      newBlob: fallback("newBlob"),
+      gzip: fallback("gzip"),
+      ungzip: fallback("ungzip"),
+      base64Encode: (b) => Buffer.from(typeof b === "string" ? b : b).toString("base64"),
+      base64Decode: (s) => Array.from(Buffer.from(s, "base64")),
+      computeDigest: fallback("computeDigest"),
+      DigestAlgorithm: {},
+      Charset: {},
+    },
+    Logger: { log: () => {} },
+    console: { log: () => {}, error: () => {}, warn: () => {}, info: () => {} },
+    ContentService: { MimeType: { JSON: "json" }, createTextOutput: fallback("ContentService") },
+    DriveApp: { getFolderById: fallback("DriveApp"), getFileById: fallback("DriveApp"), createFolder: fallback("DriveApp") },
+    UrlFetchApp: { fetch: fallback("UrlFetchApp") },
+    ScriptApp: { getOAuthToken: fallback("ScriptApp"), getProjectTriggers: () => [], newTrigger: fallback("ScriptApp") },
+    Session: { getActiveUser: () => ({ getEmail: () => "" }), getScriptTimeZone: () => "Asia/Bangkok" },
+    HtmlService: { createHtmlOutput: fallback("HtmlService") },
+  };
+}
+
+// รูปแบบวันที่แบบ Java SimpleDateFormat ที่ใช้บ่อย (yyyy MM dd HH mm ss)
+function formatDate(d, tz, fmt) {
+  const parts = {};
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz || "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  }).formatToParts(d).forEach((p) => (parts[p.type] = p.value));
+  if (parts.hour === "24") parts.hour = "00";
+  return String(fmt)
+    .replace(/yyyy/g, parts.year).replace(/MM/g, parts.month).replace(/dd/g, parts.day)
+    .replace(/HH/g, parts.hour).replace(/mm/g, parts.minute).replace(/ss/g, parts.second)
+    .replace(/(^|[^d])d(?!d)/g, (m, p) => p + String(Number(parts.day)))
+    .replace(/(^|[^M])M(?!M)/g, (m, p) => p + String(Number(parts.month)))
+    .replace(/(^|[^H])H(?!H)/g, (m, p) => p + String(Number(parts.hour)));
+}
+
+// ---------- รันหนึ่งคำขอ ----------
+// env = { tables: {name: {v, cols, rows}}, scores: {classKey: rows} | null }
+// คืน { result } หรือโยน NeedError / FallbackError
+const HANDLERS = {
+  getDashboardData: (g, body) => g.handleGetDashboardData(body),
+};
+
+function runAction(env, action, body) {
+  if (!HANDLERS[action]) throw new FallbackError("action-not-supported");
+  const signals = [];
+  CURRENT_SIGNALS = signals;
+  try {
+    const result = runActionInner(env, action, body);
+    if (signals.length) throw signals[0]; // มีการขอข้อมูล/ทางสำรองระหว่างรัน แม้ถูกกลืนด้วย try/catch -> ไม่ใช้ผลนี้
+    return result;
+  } finally {
+    CURRENT_SIGNALS = null;
+  }
+}
+
+function runActionInner(env, action, body) {
+  const types = parseTypes(env.tables._ColumnTypes);
+  const runEnv = { tables: env.tables, types, sheetMemo: {} };
+  const ctx = makeServices(runEnv);
+  ctx.Date = Date;
+  vm.createContext(ctx);
+  codeScript().runInContext(ctx, { timeout: 8000 });
+  const g = ctx;
+
+  // getCachedSheetData: จำลองผลแบบ "แคชเจอ" ของ Apps Script (ข้อมูลผ่าน JSON -> วันที่กลายเป็นข้อความ, ชีตใหญ่เก็บวันที่ไว้)
+  g.getCachedSheetData = function (sheetName) {
+    const data = g.getSheetData(sheetName);
+    const json = JSON.stringify(data);
+    if (json.length < 95000) return JSON.parse(json);
+    return data.map((o) => {
+      const x = {};
+      Object.keys(o).forEach((k) => (x[k] = o[k] instanceof Date ? new Date(o[k].getTime()) : o[k]));
+      return x;
+    });
+  };
+  // คะแนนเฉพาะห้อง: ผู้เรียกกรองตามห้องอยู่แล้ว (ตามคำอธิบายใน Code.gs) -> คืนเฉพาะแถวของห้องที่ขอ
+  g.getScoresColumnsForClasses = function (classIds, columnNames) {
+    const ids = Array.from(new Set(classIds.map(String))).sort();
+    const key = ids.join("|");
+    if (!env.scores || !Object.prototype.hasOwnProperty.call(env.scores, key)) throw new NeedError("scores", ids);
+    const t = env.scores[key];
+    const types = runEnv.types.StudentScores || {};
+    const idx = columnNames.map((c) => {
+      const i = t.cols.indexOf(c);
+      if (i === -1) throw new FallbackError("score-col:" + c);
+      return i;
+    });
+    const out = [];
+    t.rows.forEach((r) => {
+      const obj = {};
+      let has = false;
+      columnNames.forEach((c, k) => {
+        const v = restoreValue(r[idx[k]], types[c]);
+        obj[c] = v;
+        if (v !== "" && v !== null) has = true;
+      });
+      if (has) out.push(obj);
+    });
+    return out;
+  };
+  ["getStudentScoresWhere", "getAllScoreStores", "getScoreStoresForCriteria", "openScoreStore"].forEach((fn) => {
+    g[fn] = () => {
+      throw new FallbackError("scores:" + fn);
+    };
+  });
+
+  // ด่านเดียวกับ doPost (ยกเว้น session ที่ fast.js ตรวจแล้ว)
+  if (g.containsHtmlTag(body, 0)) {
+    return {
+      status: "error",
+      message: "ข้อมูลมีอักขระที่ไม่อนุญาต (แท็ก HTML เช่น <script>) กรุณาตรวจสอบและลบออกก่อนบันทึก",
+    };
+  }
+  const roles = g.__ws.ACTION_ROLES ? g.__ws.ACTION_ROLES[action] : null;
+  if (roles && !g.hasAnyRole(body.userId, roles)) {
+    return { status: "error", message: "คุณไม่มีสิทธิ์ใช้งานฟังก์ชันนี้" };
+  }
+  return HANDLERS[action](g, body);
+}
+
+module.exports = { runAction, NeedError, FallbackError, restoreValue, tableToValues, parseTypes, formatDate, HANDLERS };
