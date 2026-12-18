@@ -16,6 +16,11 @@ const GAS_API_URL = "https://script.google.com/macros/s/AKfycbz-8xNX3j0o__QyrJVg
 const FAST_API_URL = "/api/fast";
 const FAST_ACTIONS = {
   getDashboardData: "fastcheck",
+  getTeacherSubjectsPageData: "fastcheck",
+  getGradeEntryPageData: "fastcheck",
+  getGradingPeriodStatus: "fastcheck",
+  getHomeroomSummaryPageData: "fastcheck",
+  getHomeroomStudentReportData: "fastcheck",
 };
 
 async function callFastApi(action, payload) {
