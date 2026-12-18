@@ -149,6 +149,12 @@ module.exports = async function handler(req, res) {
             await refresh(Array.from(needTables), fresh);
           } else if (e.need.kind === "scores") {
             const { ids, cols, key } = e.need.arg;
+            if (e.need.arg.year !== undefined) {
+              const r = await rpc("ws_scores_period", { p_class_ids: ids, p_year: e.need.arg.year, p_sem: e.need.arg.sem, p_cols: cols });
+              scores[key] = { v: r.v, cols: r.cols, rows: r.rows || [] };
+              mark("period" + (r.rows ? r.rows.length : 0));
+              continue;
+            }
             const comps = action === "getDashboardData" ? dashboardComponentScope(fresh, String(sess.userId), ids) : null;
             const r = await rpc("ws_scores_filtered", { p_class_ids: ids, p_component_ids: comps, p_cols: cols });
             scores[key] = { v: r.v, cols: r.cols, rows: r.rows || [] };

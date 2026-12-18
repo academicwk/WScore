@@ -279,6 +279,22 @@ const HANDLERS = {
   getRegistrarTeacherProgressOverview: (g, body) => g.handleGetRegistrarTeacherProgressOverview(body),
   getTeacherProgressDetail: (g, body) => g.handleGetTeacherProgressDetail(body),
 };
+// ปีการศึกษาปัจจุบัน + ภาคเรียนที่เปิด (ตรรกะเดียวกับต้น handleGetRegistrarTeacherProgressOverview) — คืน null ถ้าไม่แน่ใจ
+function currentPeriodForScores(g) {
+  try {
+    const academicYears = g.getSheetData("AcademicYears");
+    const currentYear =
+      academicYears.find((y) => y.IsCurrent === true || String(y.IsCurrent).toUpperCase() === "TRUE") ||
+      academicYears.slice().sort((a, b) => String(b.Year).localeCompare(String(a.Year)))[0];
+    if (!currentYear) return null;
+    const sem = g.getCurrentOpenSemester(currentYear.AcademicYearID);
+    if (sem !== 1 && sem !== 2) return null;
+    return { year: String(currentYear.AcademicYearID), sem };
+  } catch (e) {
+    if (e instanceof NeedError || e instanceof FallbackError) throw e;
+    return null;
+  }
+}
 const SCORE_COLS = ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID", "Score"];
 
 function runAction(env, action, body) {
@@ -319,8 +335,9 @@ function runActionInner(env, action, body) {
     const ids = Array.from(new Set(classIds.map(String))).sort();
     const key = ids.join("|") + "#" + columnNames.join(",");
     if (!env.scores || !Object.prototype.hasOwnProperty.call(env.scores, key)) throw new NeedError("scores", { ids, cols: columnNames.slice(), key });
-    const t = env.scores[key];
-    const types = runEnv.types.StudentScores || {};
+    return scoresTableToObjects(env.scores[key], columnNames, runEnv.types.StudentScores || {});
+  };
+  function scoresTableToObjects(t, columnNames, types) {
     const idx = columnNames.map((c) => {
       const i = t.cols.indexOf(c);
       if (i === -1) throw new FallbackError("score-col:" + c);
@@ -338,7 +355,7 @@ function runActionInner(env, action, body) {
       if (has) out.push(obj);
     });
     return out;
-  };
+  }
   // คะแนนตามเงื่อนไข (เทียบแบบข้อความ เหมือน getStudentScoresWhere) — แถวครบทุกคอลัมน์ เรียงตาม ScoreID
   g.getStudentScoresWhere = function (criteria, countOnly) {
     const crit = {};
@@ -363,7 +380,16 @@ function runActionInner(env, action, body) {
   g.getSheetColumnsData = function (sheetName, columnNames) {
     if (sheetName !== "StudentScores") return origGetSheetColumnsData(sheetName, columnNames);
     const ids = g.getSheetData("Classes").map((c) => String(c.ClassID));
-    return g.getScoresColumnsForClasses(ids, columnNames);
+    // ผู้เรียก (handleGetRegistrarTeacherProgressOverview) กรองต่อด้วยปีการศึกษาปัจจุบัน + ภาคเรียนที่เปิดอยู่
+    // -> ขอจากฐานข้อมูลเฉพาะแถวที่ปี/ภาคอาจตรง (ชุดใหญ่กว่าเสมอ ผู้เรียกกรองซ้ำแบบเดิม) หาไม่ได้ = ขอทั้งหมดเหมือนเดิม
+    const period = currentPeriodForScores(g);
+    if (!period) return g.getScoresColumnsForClasses(ids, columnNames);
+    const sortedIds = Array.from(new Set(ids)).sort();
+    const key = "period:" + period.year + "|" + period.sem + "|" + sortedIds.join("|") + "#" + columnNames.join(",");
+    if (!env.scores || !Object.prototype.hasOwnProperty.call(env.scores, key)) {
+      throw new NeedError("scores", { ids: sortedIds, cols: columnNames.slice(), key, year: period.year, sem: period.sem });
+    }
+    return scoresTableToObjects(env.scores[key], columnNames, runEnv.types.StudentScores || {});
   };
   ["getAllScoreStores", "getScoreStoresForCriteria", "openScoreStore", "getStudentScoresWhereInStore"].forEach((fn) => {
     g[fn] = () => {
