@@ -3226,22 +3226,32 @@ function handleGenerateHomeroomStudentReport(body) {
 
   const reportsFolder = DriveApp.getFolderById(getPt06ReportsFolderId());
   const templateFile = DriveApp.getFileById(PT06_TEMPLATE_FILE_ID);
+  let pdfT = Date.now(); // จับเวลาขั้นสร้าง PDF ลง PerfLog (18 ธ.ค. 2569)
   const copyFile = templateFile.makeCopy(fileName, reportsFolder);
+  perfMark("pdf.copyFile", pdfT);
 
   try {
+    pdfT = Date.now();
     const reportSs = SpreadsheetApp.openById(copyFile.getId());
+    perfMark("pdf.open", pdfT);
+    pdfT = Date.now();
     const sheet = reportSs.getSheets()[0];
     fillPt06Sheet(sheet, built.student, built.enrollment, built.cls, built.academicYear, printed);
+    perfMark("pdf.fill", pdfT);
+    pdfT = Date.now();
     SpreadsheetApp.flush();
+    perfMark("pdf.flush", pdfT);
 
     const exportUrl =
       "https://docs.google.com/spreadsheets/d/" +
       copyFile.getId() +
       "/export?format=pdf&size=A4&portrait=true&scale=4&top_margin=0.25&bottom_margin=0.25&left_margin=0.25&right_margin=0.25&horizontal_alignment=CENTER&vertical_alignment=TOP&sheetnames=false&printtitle=false&pagenumbers=false&gridlines=false&fzr=false";
+    pdfT = Date.now();
     const pdfResponse = UrlFetchApp.fetch(exportUrl, {
       headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
       muteHttpExceptions: true,
     });
+    perfMark("pdf.export", pdfT);
 
     if (pdfResponse.getResponseCode() !== 200) {
       return { status: "error", message: "ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองใหม่อีกครั้ง" };
@@ -3256,7 +3266,9 @@ function handleGenerateHomeroomStudentReport(body) {
       data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: base64 },
     };
   } finally {
+    pdfT = Date.now();
     copyFile.setTrashed(true);
+    perfMark("pdf.trash", pdfT);
   }
 }
 
@@ -3343,10 +3355,20 @@ function handleGenerateHomeroomClassReport(body) {
 
   const reportsFolder = DriveApp.getFolderById(getPt06ReportsFolderId());
   const templateFile = DriveApp.getFileById(PT06_TEMPLATE_FILE_ID);
-  const copyFile = templateFile.makeCopy(fileName, reportsFolder);
+  // ทดลอง (18 ธ.ค. 2569): pdfMode "multi" = ใช้แม่แบบสำเร็จรูป (PdfMulti.js) ไม่ต้องคัดลอกแผ่นทีละคน — ใช้ไม่ได้ = วิธีเดิม
+  const multi =
+    body.pdfMode === "multi" && typeof pdfMultiPrepare_ === "function"
+      ? pdfMultiPrepare_(PT06_TEMPLATE_FILE_ID, fileName, reportsFolder, perStudent.length)
+      : null;
+  let pdfT = Date.now(); // จับเวลาขั้นสร้าง PDF ลง PerfLog (18 ธ.ค. 2569)
+  const copyFile = multi ? multi.copyFile : templateFile.makeCopy(fileName, reportsFolder);
+  if (!multi) perfMark("pdf.copyFile", pdfT);
 
   try {
-    const reportSs = SpreadsheetApp.openById(copyFile.getId());
+    pdfT = Date.now();
+    const reportSs = multi ? multi.reportSs : SpreadsheetApp.openById(copyFile.getId());
+    if (!multi) perfMark("pdf.open", pdfT);
+    pdfT = Date.now();
     const templateSheet = reportSs.getSheets()[0];
     const templateSheetName = templateSheet.getName();
 
@@ -3357,9 +3379,13 @@ function handleGenerateHomeroomClassReport(body) {
       baseSubjectFontSize: templateSheet.getRange(8, 3).getFontSize() || 10,
     };
     const t1 = Date.now();
-    const sheets = perStudent.map((entry, idx) =>
-      idx === 0 ? templateSheet : templateSheet.copyTo(reportSs).setName(templateSheetName + "_" + (idx + 1))
-    );
+    const sheets = multi
+      ? multi.sheets
+      : perStudent.map((entry, idx) =>
+          idx === 0 ? templateSheet : templateSheet.copyTo(reportSs).setName(templateSheetName + "_" + (idx + 1))
+        );
+    perfMark("pdf.copySheets", pdfT);
+    pdfT = Date.now();
     Logger.log("ปถ.06 ทั้งห้อง: คัดลอกชีต " + sheets.length + " แผ่น ใช้เวลา " + (Date.now() - t1) + " ms");
     const t2 = Date.now();
 
@@ -3369,7 +3395,10 @@ function handleGenerateHomeroomClassReport(body) {
       fillPt06Sheet(sheet, entry.built.student, entry.built.enrollment, entry.built.cls, entry.built.academicYear, entry.printed, templateMetrics);
     });
 
+    perfMark("pdf.fill", pdfT);
+    pdfT = Date.now();
     SpreadsheetApp.flush();
+    perfMark("pdf.flush", pdfT);
     Logger.log("ปถ.06 ทั้งห้อง: กรอกข้อมูล ใช้เวลา " + (Date.now() - t2) + " ms");
     const t3 = Date.now();
 
@@ -3377,10 +3406,12 @@ function handleGenerateHomeroomClassReport(body) {
       "https://docs.google.com/spreadsheets/d/" +
       copyFile.getId() +
       "/export?format=pdf&size=A4&portrait=true&scale=4&top_margin=0.25&bottom_margin=0.25&left_margin=0.25&right_margin=0.25&horizontal_alignment=CENTER&vertical_alignment=TOP&sheetnames=false&printtitle=false&pagenumbers=false&gridlines=false&fzr=false";
+    pdfT = Date.now();
     const pdfResponse = UrlFetchApp.fetch(exportUrl, {
       headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
       muteHttpExceptions: true,
     });
+    perfMark("pdf.export", pdfT);
 
     if (pdfResponse.getResponseCode() !== 200) {
       return { status: "error", message: "ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองใหม่อีกครั้ง" };
@@ -3393,10 +3424,12 @@ function handleGenerateHomeroomClassReport(body) {
 
     return {
       status: "success",
-      data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: base64, studentCount: perStudent.length },
+      data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: base64, studentCount: perStudent.length, pdfEngine: multi ? "multi" : "classic" },
     };
   } finally {
+    pdfT = Date.now();
     copyFile.setTrashed(true);
+    perfMark("pdf.trash", pdfT);
   }
 }
 
@@ -3441,22 +3474,32 @@ function handleGeneratePt06StudentReport(body) {
 
   const reportsFolder = DriveApp.getFolderById(getPt06ReportsFolderId());
   const templateFile = DriveApp.getFileById(PT06_TEMPLATE_FILE_ID);
+  let pdfT = Date.now(); // จับเวลาขั้นสร้าง PDF ลง PerfLog (18 ธ.ค. 2569)
   const copyFile = templateFile.makeCopy(fileName, reportsFolder);
+  perfMark("pdf.copyFile", pdfT);
 
   try {
+    pdfT = Date.now();
     const reportSs = SpreadsheetApp.openById(copyFile.getId());
+    perfMark("pdf.open", pdfT);
+    pdfT = Date.now();
     const sheet = reportSs.getSheets()[0];
     fillPt06Sheet(sheet, built.student, built.enrollment, built.cls, built.academicYear, printed);
+    perfMark("pdf.fill", pdfT);
+    pdfT = Date.now();
     SpreadsheetApp.flush();
+    perfMark("pdf.flush", pdfT);
 
     const exportUrl =
       "https://docs.google.com/spreadsheets/d/" +
       copyFile.getId() +
       "/export?format=pdf&size=A4&portrait=true&scale=4&top_margin=0.25&bottom_margin=0.25&left_margin=0.25&right_margin=0.25&horizontal_alignment=CENTER&vertical_alignment=TOP&sheetnames=false&printtitle=false&pagenumbers=false&gridlines=false&fzr=false";
+    pdfT = Date.now();
     const pdfResponse = UrlFetchApp.fetch(exportUrl, {
       headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
       muteHttpExceptions: true,
     });
+    perfMark("pdf.export", pdfT);
 
     if (pdfResponse.getResponseCode() !== 200) {
       return { status: "error", message: "ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองใหม่อีกครั้ง" };
@@ -3471,7 +3514,9 @@ function handleGeneratePt06StudentReport(body) {
       data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: base64 },
     };
   } finally {
+    pdfT = Date.now();
     copyFile.setTrashed(true);
+    perfMark("pdf.trash", pdfT);
   }
 }
 
@@ -3555,10 +3600,20 @@ function handleGeneratePt06ClassReport(body) {
 
   const reportsFolder = DriveApp.getFolderById(getPt06ReportsFolderId());
   const templateFile = DriveApp.getFileById(PT06_TEMPLATE_FILE_ID);
-  const copyFile = templateFile.makeCopy(fileName, reportsFolder);
+  // ทดลอง (18 ธ.ค. 2569): pdfMode "multi" = ใช้แม่แบบสำเร็จรูป (PdfMulti.js) ไม่ต้องคัดลอกแผ่นทีละคน — ใช้ไม่ได้ = วิธีเดิม
+  const multi =
+    body.pdfMode === "multi" && typeof pdfMultiPrepare_ === "function"
+      ? pdfMultiPrepare_(PT06_TEMPLATE_FILE_ID, fileName, reportsFolder, perStudent.length)
+      : null;
+  let pdfT = Date.now(); // จับเวลาขั้นสร้าง PDF ลง PerfLog (18 ธ.ค. 2569)
+  const copyFile = multi ? multi.copyFile : templateFile.makeCopy(fileName, reportsFolder);
+  if (!multi) perfMark("pdf.copyFile", pdfT);
 
   try {
-    const reportSs = SpreadsheetApp.openById(copyFile.getId());
+    pdfT = Date.now();
+    const reportSs = multi ? multi.reportSs : SpreadsheetApp.openById(copyFile.getId());
+    if (!multi) perfMark("pdf.open", pdfT);
+    pdfT = Date.now();
     const templateSheet = reportSs.getSheets()[0];
     const templateSheetName = templateSheet.getName();
 
@@ -3569,9 +3624,13 @@ function handleGeneratePt06ClassReport(body) {
       baseSubjectFontSize: templateSheet.getRange(8, 3).getFontSize() || 10,
     };
     const t1 = Date.now();
-    const sheets = perStudent.map((entry, idx) =>
-      idx === 0 ? templateSheet : templateSheet.copyTo(reportSs).setName(templateSheetName + "_" + (idx + 1))
-    );
+    const sheets = multi
+      ? multi.sheets
+      : perStudent.map((entry, idx) =>
+          idx === 0 ? templateSheet : templateSheet.copyTo(reportSs).setName(templateSheetName + "_" + (idx + 1))
+        );
+    perfMark("pdf.copySheets", pdfT);
+    pdfT = Date.now();
     Logger.log("ปถ.06 ทั้งห้อง: คัดลอกชีต " + sheets.length + " แผ่น ใช้เวลา " + (Date.now() - t1) + " ms");
     const t2 = Date.now();
 
@@ -3581,7 +3640,10 @@ function handleGeneratePt06ClassReport(body) {
       fillPt06Sheet(sheet, entry.built.student, entry.built.enrollment, entry.built.cls, entry.built.academicYear, entry.printed, templateMetrics);
     });
 
+    perfMark("pdf.fill", pdfT);
+    pdfT = Date.now();
     SpreadsheetApp.flush();
+    perfMark("pdf.flush", pdfT);
     Logger.log("ปถ.06 ทั้งห้อง: กรอกข้อมูล ใช้เวลา " + (Date.now() - t2) + " ms");
     const t3 = Date.now();
 
@@ -3589,10 +3651,12 @@ function handleGeneratePt06ClassReport(body) {
       "https://docs.google.com/spreadsheets/d/" +
       copyFile.getId() +
       "/export?format=pdf&size=A4&portrait=true&scale=4&top_margin=0.25&bottom_margin=0.25&left_margin=0.25&right_margin=0.25&horizontal_alignment=CENTER&vertical_alignment=TOP&sheetnames=false&printtitle=false&pagenumbers=false&gridlines=false&fzr=false";
+    pdfT = Date.now();
     const pdfResponse = UrlFetchApp.fetch(exportUrl, {
       headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
       muteHttpExceptions: true,
     });
+    perfMark("pdf.export", pdfT);
 
     if (pdfResponse.getResponseCode() !== 200) {
       return { status: "error", message: "ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองใหม่อีกครั้ง" };
@@ -3605,10 +3669,12 @@ function handleGeneratePt06ClassReport(body) {
 
     return {
       status: "success",
-      data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: base64, studentCount: perStudent.length },
+      data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: base64, studentCount: perStudent.length, pdfEngine: multi ? "multi" : "classic" },
     };
   } finally {
+    pdfT = Date.now();
     copyFile.setTrashed(true);
+    perfMark("pdf.trash", pdfT);
   }
 }
 
@@ -4360,21 +4426,31 @@ function handleGeneratePt12StudentReport(body) {
     "_" + year.Year + "_ภาค" + semester;
 
   const reportsFolder = DriveApp.getFolderById(getPt12ReportsFolderId());
+  let pdfT = Date.now(); // จับเวลาขั้นสร้าง PDF ลง PerfLog (18 ธ.ค. 2569)
   const copyFile = DriveApp.getFileById(PT12_TEMPLATE_FILE_ID).makeCopy(fileName, reportsFolder);
+  perfMark("pdf.copyFile", pdfT);
 
   try {
+    pdfT = Date.now();
     const reportSs = SpreadsheetApp.openById(copyFile.getId());
+    perfMark("pdf.open", pdfT);
+    pdfT = Date.now();
     fillPt12Sheet(reportSs.getSheets()[0], student, enrollment, cls, year, semester, row);
+    perfMark("pdf.fill", pdfT);
+    pdfT = Date.now();
     SpreadsheetApp.flush();
+    perfMark("pdf.flush", pdfT);
 
     const exportUrl =
       "https://docs.google.com/spreadsheets/d/" +
       copyFile.getId() +
       "/export?format=pdf&size=A4&portrait=true&scale=4&top_margin=0.25&bottom_margin=0.25&left_margin=0.25&right_margin=0.25&horizontal_alignment=CENTER&vertical_alignment=TOP&sheetnames=false&printtitle=false&pagenumbers=false&gridlines=false&fzr=false";
+    pdfT = Date.now();
     const pdfResponse = UrlFetchApp.fetch(exportUrl, {
       headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
       muteHttpExceptions: true,
     });
+    perfMark("pdf.export", pdfT);
     if (pdfResponse.getResponseCode() !== 200) {
       return { status: "error", message: "ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองใหม่อีกครั้ง" };
     }
@@ -4390,7 +4466,9 @@ function handleGeneratePt12StudentReport(body) {
       },
     };
   } finally {
+    pdfT = Date.now();
     copyFile.setTrashed(true);
+    perfMark("pdf.trash", pdfT);
   }
 }
 
@@ -7515,10 +7593,15 @@ function handleGenerateSubjectReport(body) {
     (reportScope === "sem1" ? "_ภาคเรียนที่1" : "");
   const reportsFolder = DriveApp.getFolderById(PT05_REPORTS_FOLDER_ID);
   const templateFile = DriveApp.getFileById(PT05_TEMPLATE_FILE_ID);
+  let pdfT = Date.now(); // จับเวลาขั้นสร้าง PDF ลง PerfLog (18 ธ.ค. 2569)
   const copyFile = templateFile.makeCopy(fileName, reportsFolder);
+  perfMark("pdf.copyFile", pdfT);
 
   try {
+    pdfT = Date.now();
     const reportSs = SpreadsheetApp.openById(copyFile.getId());
+    perfMark("pdf.open", pdfT);
+    pdfT = Date.now();
     const coverSheet = reportSs.getSheetByName("หน้าปก");
     const scoreSheet = reportSs.getSheetByName("ประเมินผลสัมฤทธิ์");
 
@@ -7634,17 +7717,22 @@ function handleGenerateSubjectReport(body) {
     const distributionRows = gradeLevels.map((lv, idx) => [counts[idx] > 0 ? counts[idx] : "-", percents[idx]]);
     scoreSheet.getRange(28, 14, gradeLevels.length, 2).setValues(distributionRows);
 
+    perfMark("pdf.fill", pdfT);
+    pdfT = Date.now();
     SpreadsheetApp.flush();
+    perfMark("pdf.flush", pdfT);
 
     // ส่งออกเป็น PDF ทุกชีตในไฟล์ (ไม่ระบุ gid) รวมเป็นไฟล์เดียว หน้าปกก่อน แล้วตามด้วยตารางคะแนน
     const exportUrl =
       "https://docs.google.com/spreadsheets/d/" +
       copyFile.getId() +
       "/export?format=pdf&size=A4&portrait=true&scale=4&top_margin=0.25&bottom_margin=0.25&left_margin=0.25&right_margin=0.25&horizontal_alignment=CENTER&vertical_alignment=TOP&sheetnames=false&printtitle=false&pagenumbers=false&gridlines=false&fzr=false";
+    pdfT = Date.now();
     const pdfResponse = UrlFetchApp.fetch(exportUrl, {
       headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
       muteHttpExceptions: true,
     });
+    perfMark("pdf.export", pdfT);
 
     if (pdfResponse.getResponseCode() !== 200) {
       return { status: "error", message: "ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองใหม่อีกครั้ง" };
@@ -7664,7 +7752,9 @@ function handleGenerateSubjectReport(body) {
     };
   } finally {
     // เก็บเฉพาะไฟล์ PDF ไว้ ลบไฟล์ Google Sheets ชั่วคราวที่ใช้กรอกข้อมูลทิ้ง
+    pdfT = Date.now();
     copyFile.setTrashed(true);
+    perfMark("pdf.trash", pdfT);
   }
 }
 
