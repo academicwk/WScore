@@ -3355,9 +3355,10 @@ function handleGenerateHomeroomClassReport(body) {
 
   const reportsFolder = DriveApp.getFolderById(getPt06ReportsFolderId());
   const templateFile = DriveApp.getFileById(PT06_TEMPLATE_FILE_ID);
-  // ทดลอง (18 ธ.ค. 2569): pdfMode "multi" = ใช้แม่แบบสำเร็จรูป (PdfMulti.js) ไม่ต้องคัดลอกแผ่นทีละคน — ใช้ไม่ได้ = วิธีเดิม
+  // ค่าเริ่มต้น (18 ธ.ค. 2569 ผู้ใช้เทียบ PDF แล้วเหมือนทุกจุด): ใช้แม่แบบสำเร็จรูป (PdfMulti.js) ไม่ต้องคัดลอกแผ่นทีละคน
+  // ใช้ไม่ได้ = วิธีเดิมอัตโนมัติ; ส่ง pdfMode "classic" = บังคับวิธีเดิม
   const multi =
-    body.pdfMode === "multi" && typeof pdfMultiPrepare_ === "function"
+    body.pdfMode !== "classic" && typeof pdfMultiPrepare_ === "function"
       ? pdfMultiPrepare_(PT06_TEMPLATE_FILE_ID, fileName, reportsFolder, perStudent.length)
       : null;
   let pdfT = Date.now(); // จับเวลาขั้นสร้าง PDF ลง PerfLog (18 ธ.ค. 2569)
@@ -3600,9 +3601,10 @@ function handleGeneratePt06ClassReport(body) {
 
   const reportsFolder = DriveApp.getFolderById(getPt06ReportsFolderId());
   const templateFile = DriveApp.getFileById(PT06_TEMPLATE_FILE_ID);
-  // ทดลอง (18 ธ.ค. 2569): pdfMode "multi" = ใช้แม่แบบสำเร็จรูป (PdfMulti.js) ไม่ต้องคัดลอกแผ่นทีละคน — ใช้ไม่ได้ = วิธีเดิม
+  // ค่าเริ่มต้น (18 ธ.ค. 2569 ผู้ใช้เทียบ PDF แล้วเหมือนทุกจุด): ใช้แม่แบบสำเร็จรูป (PdfMulti.js) ไม่ต้องคัดลอกแผ่นทีละคน
+  // ใช้ไม่ได้ = วิธีเดิมอัตโนมัติ; ส่ง pdfMode "classic" = บังคับวิธีเดิม
   const multi =
-    body.pdfMode === "multi" && typeof pdfMultiPrepare_ === "function"
+    body.pdfMode !== "classic" && typeof pdfMultiPrepare_ === "function"
       ? pdfMultiPrepare_(PT06_TEMPLATE_FILE_ID, fileName, reportsFolder, perStudent.length)
       : null;
   let pdfT = Date.now(); // จับเวลาขั้นสร้าง PDF ลง PerfLog (18 ธ.ค. 2569)
