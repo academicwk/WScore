@@ -21,6 +21,26 @@ const FAST_ACTIONS = {
   getGradingPeriodStatus: "fastcheck",
   getHomeroomSummaryPageData: "fastcheck",
   getHomeroomStudentReportData: "fastcheck",
+  // ขยายรอบ 2 (18 ธ.ค. 2569)
+  getAcademicYears: "fastcheck",
+  getSubjects: "fastcheck",
+  getStudents: "fastcheck",
+  getClasses: "fastcheck",
+  getClassesPageData: "fastcheck",
+  getEnrollmentsByClass: "fastcheck",
+  getEnrollmentsPageData: "fastcheck",
+  getAvailableStudents: "fastcheck",
+  getTeachingAssignmentsPageData: "fastcheck",
+  getGradeSetup: "fastcheck",
+  getFinalizePageData: "fastcheck",
+  getGradingPeriods: "fastcheck",
+  getPt12PageData: "fastcheck",
+  getPt06StudentReportData: "fastcheck",
+  getActivityResultsPageData: "fastcheck",
+  getActivityResultMatrix: "fastcheck",
+  getDirectorReportData: "fastcheck",
+  getRegistrarTeacherProgressOverview: "fastcheck",
+  getTeacherProgressDetail: "fastcheck",
 };
 
 async function callFastApi(action, payload) {

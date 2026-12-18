@@ -258,6 +258,26 @@ const HANDLERS = {
   getGradingPeriodStatus: (g) => g.handleGetGradingPeriodStatus(),
   getHomeroomSummaryPageData: (g, body) => g.handleGetHomeroomSummaryPageData(body),
   getHomeroomStudentReportData: (g, body) => g.handleGetHomeroomStudentReportData(body),
+  // ขยายรอบ 2 (18 ธ.ค. 2569): คำสั่งอ่านที่เหลือทั้งหมดที่หน้าเว็บใช้ (อาร์กิวเมนต์ตรงกับ switch ใน doPost)
+  getAcademicYears: (g) => g.handleGetAcademicYears(),
+  getSubjects: (g) => g.handleGetSubjects(),
+  getStudents: (g) => g.handleGetStudents(),
+  getClasses: (g) => g.handleGetClasses(),
+  getClassesPageData: (g) => g.handleGetClassesPageData(),
+  getEnrollmentsByClass: (g, body) => g.handleGetEnrollmentsByClass(body.classId),
+  getEnrollmentsPageData: (g) => g.handleGetEnrollmentsPageData(),
+  getAvailableStudents: (g, body) => g.handleGetAvailableStudents(body.academicYearId),
+  getTeachingAssignmentsPageData: (g) => g.handleGetTeachingAssignmentsPageData(),
+  getGradeSetup: (g, body) => g.handleGetGradeSetup(body),
+  getFinalizePageData: (g, body) => g.handleGetFinalizePageData(body),
+  getGradingPeriods: (g) => g.handleGetGradingPeriods(),
+  getPt12PageData: (g, body) => g.handleGetPt12PageData(body),
+  getPt06StudentReportData: (g, body) => g.handleGetPt06StudentReportData(body),
+  getActivityResultsPageData: (g) => g.handleGetActivityResultsPageData(),
+  getActivityResultMatrix: (g, body) => g.handleGetActivityResultMatrix(body),
+  getDirectorReportData: (g, body) => g.handleGetDirectorReportData(body),
+  getRegistrarTeacherProgressOverview: (g, body) => g.handleGetRegistrarTeacherProgressOverview(body),
+  getTeacherProgressDetail: (g, body) => g.handleGetTeacherProgressDetail(body),
 };
 const SCORE_COLS = ["ScoreID", "StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID", "Score"];
 
@@ -336,6 +356,14 @@ function runActionInner(env, action, body) {
       SCORE_COLS.forEach((c, i) => (obj[c] = restoreValue(r[i], types[c])));
       return obj;
     });
+  };
+  // คะแนนทั้งโรงเรียนแบบเลือกคอลัมน์ (ผู้เรียกเดียวคือหน้าความคืบหน้าครู ซึ่งกรองเฉพาะห้องในชีต Classes อยู่แล้ว)
+  // -> ขอเฉพาะแถวของทุกห้องในชีต Classes (แถวคะแนนของห้องที่ไม่มีในชีต Classes ถูกผู้เรียกทิ้งอยู่แล้ว)
+  const origGetSheetColumnsData = g.getSheetColumnsData;
+  g.getSheetColumnsData = function (sheetName, columnNames) {
+    if (sheetName !== "StudentScores") return origGetSheetColumnsData(sheetName, columnNames);
+    const ids = g.getSheetData("Classes").map((c) => String(c.ClassID));
+    return g.getScoresColumnsForClasses(ids, columnNames);
   };
   ["getAllScoreStores", "getScoreStoresForCriteria", "openScoreStore", "getStudentScoresWhereInStore"].forEach((fn) => {
     g[fn] = () => {

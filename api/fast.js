@@ -13,6 +13,18 @@ const DEFAULT_TABLES = {
   "getDashboardData|DIRECTOR": ["FinalResults"],
   "getDashboardData|REGISTRAR": [],
   "getDashboardData|ASSISTANT_REGISTRAR": [],
+  // ขยายรอบ 2 (18 ธ.ค. 2569): ตารางที่แต่ละหน้าต้องใช้ (โหลดพร้อมกันรอบแรก ไม่ต้องวนขอเพิ่มตอนเครื่องเพิ่งตื่น)
+  "getClassesPageData|": ["Users"],
+  "getTeachingAssignmentsPageData|": ["Users", "TeachingAssignments"],
+  "getGradingPeriods|": ["GradingPeriods"],
+  "getFinalizePageData|": ["TeachingAssignments", "GradeComponents", "GradeSubComponents", "SemesterSubmissions", "GradingPeriods"],
+  "getGradeSetup|": ["TeachingAssignments", "GradeComponents", "GradeSubComponents", "SemesterSubmissions", "GradingPeriods"],
+  "getTeacherProgressDetail|": ["GradingPeriods", "GradeComponents", "GradeSubComponents", "TeachingAssignments", "Users"],
+  "getPt12PageData|": ["Pt12Results"],
+  "getPt06StudentReportData|": ["TeachingAssignments", "Users", "FinalResults", "SemesterSubmissions", "GradeComponents", "GradeSubComponents", "ActivityResults"],
+  "getActivityResultMatrix|": ["ActivityResults"],
+  "getDirectorReportData|": ["FinalResults", "TeachingAssignments", "SemesterSubmissions"],
+  "getRegistrarTeacherProgressOverview|": ["GradingPeriods", "Users", "TeachingAssignments", "GradeComponents", "GradeSubComponents", "SemesterSubmissions"],
 };
 
 function cfg() {
@@ -106,7 +118,7 @@ module.exports = async function handler(req, res) {
 
   try {
     const learnedKey = action + "|" + String(body.role || "");
-    const needTables = new Set(BASE_TABLES.concat(DEFAULT_TABLES[learnedKey] || [], MEM.learned[learnedKey] || []));
+    const needTables = new Set(BASE_TABLES.concat(DEFAULT_TABLES[learnedKey] || DEFAULT_TABLES[action + "|"] || [], MEM.learned[learnedKey] || []));
     const fresh = {};
     const [sess] = await Promise.all([
       rpc("ws_session", { p_token: String(body.token || "") }),
