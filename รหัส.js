@@ -2496,6 +2496,28 @@ function handleGetHomeroomSummaryPageData(body) {
   const creditBySubjectId = {};
   subjects.forEach((s) => (creditBySubjectId[String(s.SubjectID)] = Number(s.Credit) || 0));
 
+  // "คิดเป็นร้อยละ" รายคน (ภาค 1/ภาค 2/ปลายปี) — 18 ธ.ค. 2569 ใช้ตัวคำนวณเดียวกับ ปถ.06 (buildPt06ReportCore + buildPt06PrintRows)
+  // เตรียมข้อมูลของห้องครั้งเดียวแบบเดียวกับการออกรายงานทั้งห้อง (ไม่อ่านชีตซ้ำต่อคน)
+  const percentByStudent = {};
+  beginSheetMemo();
+  try {
+    const academicYearsPre = getSheetData("AcademicYears");
+    academicYearsPre.sort((a, b) => String(b.Year).localeCompare(String(a.Year)));
+    const preloadedPct = {
+      academicYears: academicYearsPre,
+      students: students,
+      finalResultsByClass: getFinalResultsByClass(selectedClassId, currentYearId),
+      activityResultsByClass: getSheetData("ActivityResults").filter((r) => String(r.ClassID) === String(selectedClassId)),
+      studentScoresByClass: getStudentScoresWhere({ ClassID: selectedClassId }),
+    };
+    enrollments.forEach((e) => {
+      const built = buildPt06ReportCore(selectedClass, e.StudentID, preloadedPct);
+      if (!built.error) percentByStudent[String(e.StudentID)] = built.percent;
+    });
+  } finally {
+    endSheetMemo();
+  }
+
   const studentRows = enrollments
     .map((e) => {
       const st = students.find((s) => String(s.StudentID) === String(e.StudentID)) || {};
@@ -2512,6 +2534,7 @@ function handleGetHomeroomSummaryPageData(body) {
         isActive: isActiveStudentRow(st),
         studentStatus: st.Status || "",
         gpax: gpax,
+        percent: percentByStudent[String(e.StudentID)] || { sem1: null, sem2: null, year: null },
         completedSubjects: myFinalResults.length,
         totalSubjects: totalGradedSubjects,
       };
@@ -2534,6 +2557,20 @@ function handleGetHomeroomSummaryPageData(body) {
     { icon: "fa-circle-check", label: "ผลการเรียนสมบูรณ์", value: completeCount + " / " + activeStudentRows.length + " คน" },
   ];
 
+  // ค่าเฉลี่ยทั้งห้อง (เฉพาะนักเรียนที่กำลังศึกษา) สำหรับแถวท้ายตาราง — เฉลี่ยรายคนแบบเดียวกับ GPAX ห้อง
+  const avgOfActive = (pick) => {
+    const vals = activeStudentRows.map(pick).filter((v) => v !== null && v !== undefined);
+    return vals.length > 0 ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100 : null;
+  };
+  const classAverage = {
+    gpax: avgOfActive((s) => s.gpax),
+    percent: {
+      sem1: avgOfActive((s) => s.percent.sem1),
+      sem2: avgOfActive((s) => s.percent.sem2),
+      year: avgOfActive((s) => s.percent.year),
+    },
+  };
+
   return {
     status: "success",
     data: {
@@ -2542,6 +2579,7 @@ function handleGetHomeroomSummaryPageData(body) {
       classLabel: selectedClass.GradeLevel + "/" + selectedClass.RoomNumber,
       cards: cards,
       students: studentRows,
+      classAverage: classAverage,
     },
   };
 }
@@ -2836,6 +2874,7 @@ function buildPt06ReportCore(cls, studentId, preloaded) {
     enrollment: enrollment,
     subjectRows: subjectRows,
     gpax: gpax,
+    percent: buildPt06PrintRows(subjectRows).percent, // คิดเป็นร้อยละ (ภาค 1/ภาค 2/ปลายปี) — 18 ธ.ค. 2569
   };
 }
 
@@ -2916,6 +2955,7 @@ function handleGetHomeroomStudentReportData(body) {
       },
       subjects: result.subjectRows,
       gpax: result.gpax,
+      percent: result.percent,
     },
   };
 }
@@ -2950,6 +2990,7 @@ function handleGetPt06StudentReportData(body) {
       },
       subjects: result.subjectRows,
       gpax: result.gpax,
+      percent: result.percent,
     },
   };
 }
@@ -3046,9 +3087,28 @@ function buildPt06PrintRows(subjectRows) {
   const gradedRows = rows.filter((r) => !r.isActivity && r.gradePoint !== null && r.gradePoint !== undefined);
   const gpa = computeWeightedGpa(gradedRows.map((r) => ({ gradePoint: r.gradePoint, credit: r.subject.credit })));
 
+  // "คิดเป็นร้อยละ" (18 ธ.ค. 2569): Σ(คะแนนรวม 100 × หน่วยกิต) ÷ Σหน่วยกิต ของวิชาที่ประเมินแบบระดับคะแนน (ไม่รวมกิจกรรม)
+  // ถ่วงน้ำหนักแบบเดียวกับ GPA; แสดงเฉพาะเมื่อทุกวิชามีคะแนนรวมของภาคเรียน/ปลายปีนั้นครบ ไม่ครบ = null ("-")
+  const scoredRows = rows.filter((r) => !r.isActivity);
+  const percentOf = (key) => {
+    if (scoredRows.length === 0) return null;
+    if (scoredRows.some((r) => r[key] === null || r[key] === undefined || r[key] === "")) return null;
+    let sumWeighted = 0;
+    let sumCreditPct = 0;
+    scoredRows.forEach((r) => {
+      const cr = Number(r.subject.credit);
+      if (!(cr > 0)) return;
+      sumWeighted += Number(r[key]) * cr;
+      sumCreditPct += cr;
+    });
+    return sumCreditPct > 0 ? Math.round((sumWeighted / sumCreditPct) * 100) / 100 : null;
+  };
+  const percent = { sem1: percentOf("sem1Total100"), sem2: percentOf("sem2Total100"), year: percentOf("yearTotal100") };
+
   return {
     rows: rows,
     gpa: gpa,
+    percent: percent,
     basicCreditTotal: sumCredit(basicRows),
     basicCreditEarned: sumEarnedCredit(basicRows),
     extraCreditTotal: sumCredit(extraRows),
@@ -3209,6 +3269,15 @@ function fillPt06Sheet(sheet, student, enrollment, cls, academicYear, printed, m
     [printed.basicCreditTotal + printed.extraCreditTotal, printed.basicCreditEarned + printed.extraCreditEarned],
   ]);
   sheet.getRange(36 + rowOffset, 5).setValue(printed.gpa !== null ? printed.gpa : "-");
+
+  // ----- "คิดเป็นร้อยละ" แถว 30 (แถวว่างใต้ตารางวิชา) ใต้คอลัมน์คะแนนรวม (100): I = ภาค 1, L = ภาค 2, O = ปลายปี — 18 ธ.ค. 2569 -----
+  const pct = printed.percent || {};
+  const pctCell = (v) => (v === null || v === undefined ? "-" : v);
+  sheet.getRange(30 + rowOffset, 1).setValue("คิดเป็นร้อยละ");
+  sheet
+    .getRange(30 + rowOffset, 9, 1, 7)
+    .setNumberFormat("0.00")
+    .setValues([[pctCell(pct.sem1), "", "", pctCell(pct.sem2), "", "", pctCell(pct.year)]]);
   // E37 (คุณลักษณะอันพึงประสงค์) / E38 (อ่านคิดวิเคราะห์เขียน) / E39 (ผลกิจกรรมพัฒนาผู้เรียนภาพรวม)
   // ยังไม่มีแหล่งข้อมูลในระบบ (รอโมดูลประเมินคุณลักษณะที่จะพัฒนาในอนาคต) — เว้นว่างไว้ตามที่ตกลงกับผู้ใช้ ไม่เขียนทับค่าเดิมในเทมเพลต
 }

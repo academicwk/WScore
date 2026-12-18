@@ -14,6 +14,7 @@ const DEFAULT_TABLES = {
   "getDashboardData|REGISTRAR": [],
   "getDashboardData|ASSISTANT_REGISTRAR": [],
   // ขยายรอบ 2 (18 ธ.ค. 2569): ตารางที่แต่ละหน้าต้องใช้ (โหลดพร้อมกันรอบแรก ไม่ต้องวนขอเพิ่มตอนเครื่องเพิ่งตื่น)
+  "getHomeroomSummaryPageData|": ["TeachingAssignments", "FinalResults", "ActivityResults", "Users", "SemesterSubmissions", "GradeComponents", "GradeSubComponents"], // + ร้อยละรายคน (18 ธ.ค. 2569)
   "getClassesPageData|": ["Users"],
   "getTeachingAssignmentsPageData|": ["Users", "TeachingAssignments"],
   "getGradingPeriods|": ["GradingPeriods"],

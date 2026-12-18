@@ -83,6 +83,11 @@ function renderClassFilter(data) {
     .join("");
 }
 
+// "คิดเป็นร้อยละ" (ถ่วงหน่วยกิต) — null = ยังส่งผลไม่ครบทุกวิชา — 18 ธ.ค. 2569
+function percentText(value) {
+  return value === null || value === undefined ? "-" : Number(value).toFixed(2);
+}
+
 function gpaxBadgeClass(gpax) {
   if (gpax === null) return "bg-gray-100 text-gray-500";
   if (gpax >= 3) return "bg-wprimary-light text-wprimary";
@@ -142,11 +147,30 @@ function renderHomeroomSummary(data) {
       <td class="px-4 py-3 text-center">
         <span class="text-xs font-medium px-2.5 py-1 rounded-full ${gpaxBadgeClass(s.gpax)}">${s.gpax !== null ? s.gpax.toFixed(2) : "-"}</span>
       </td>
+      <td class="px-4 py-3 text-center text-gray-700">${percentText(s.percent && s.percent.sem1)}</td>
+      <td class="px-4 py-3 text-center text-gray-700">${percentText(s.percent && s.percent.sem2)}</td>
+      <td class="px-4 py-3 text-center text-gray-700">${percentText(s.percent && s.percent.year)}</td>
       <td class="px-4 py-3 text-center">${progressBadge(s.completedSubjects, s.totalSubjects)}</td>
     </tr>`
         )
         .join("")
-    : `<tr><td colspan="5" class="text-center text-gray-400 py-6">ยังไม่มีนักเรียนในห้องนี้</td></tr>`;
+    : `<tr><td colspan="8" class="text-center text-gray-400 py-6">ยังไม่มีนักเรียนในห้องนี้</td></tr>`;
+
+  // แถวท้ายตาราง: ค่าเฉลี่ยทั้งห้อง (เฉพาะนักเรียนที่กำลังศึกษา) — 18 ธ.ค. 2569
+  const avg = data.classAverage || { gpax: null, percent: {} };
+  const avgPct = avg.percent || {};
+  const footHtml = data.students.length
+    ? `<tfoot class="bg-gray-50 border-t border-gray-200">
+        <tr>
+          <td class="px-4 py-3 text-right font-medium text-gray-600" colspan="3">เฉลี่ยทั้งห้อง</td>
+          <td class="px-4 py-3 text-center font-bold text-wsecondary">${avg.gpax !== null && avg.gpax !== undefined ? Number(avg.gpax).toFixed(2) : "-"}</td>
+          <td class="px-4 py-3 text-center font-bold text-wsecondary">${percentText(avgPct.sem1)}</td>
+          <td class="px-4 py-3 text-center font-bold text-wsecondary">${percentText(avgPct.sem2)}</td>
+          <td class="px-4 py-3 text-center font-bold text-wsecondary">${percentText(avgPct.year)}</td>
+          <td class="px-4 py-3"></td>
+        </tr>
+      </tfoot>`
+    : "";
 
   content.innerHTML = `
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
@@ -165,10 +189,14 @@ function renderHomeroomSummary(data) {
               <th class="px-4 py-3 text-left">รหัสนักเรียน</th>
               <th class="px-4 py-3 text-left">ชื่อ-นามสกุล</th>
               <th class="px-4 py-3 text-center">GPAX</th>
+              <th class="px-4 py-3 text-center whitespace-nowrap">ร้อยละ ภาค 1</th>
+              <th class="px-4 py-3 text-center whitespace-nowrap">ร้อยละ ภาค 2</th>
+              <th class="px-4 py-3 text-center whitespace-nowrap">ร้อยละ ปลายปี</th>
               <th class="px-4 py-3 text-center">สถานะผลการเรียน</th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
+          ${footHtml}
         </table>
       </div>
     </div>`;

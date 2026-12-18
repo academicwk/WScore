@@ -207,6 +207,11 @@ async function loadStudentReport(classId, studentId) {
   }
 }
 
+// "คิดเป็นร้อยละ" (ถ่วงหน่วยกิต) — null = ยังส่งผลไม่ครบทุกวิชา — 18 ธ.ค. 2569
+function percentText(value) {
+  return value === null || value === undefined ? "-" : Number(value).toFixed(2);
+}
+
 function scoreText(value) {
   return value === null || value === undefined ? "-" : Number(value).toFixed(2);
 }
@@ -293,6 +298,15 @@ function renderStudentReport(data, classId, studentId) {
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
+          <tfoot class="bg-gray-50 border-t border-gray-200">
+            <tr>
+              <td class="px-4 py-3 text-right font-medium text-gray-600" colspan="2">คิดเป็นร้อยละ</td>
+              <td class="px-4 py-3 text-center font-bold text-wsecondary">${percentText(data.percent && data.percent.sem1)}</td>
+              <td class="px-4 py-3 text-center font-bold text-wsecondary">${percentText(data.percent && data.percent.sem2)}</td>
+              <td class="px-4 py-3 text-center font-bold text-wsecondary">${percentText(data.percent && data.percent.year)}</td>
+              <td class="px-4 py-3"></td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>`;
