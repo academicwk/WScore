@@ -473,6 +473,9 @@ function doPost(e) {
     result = { status: "error", message: "เกิดข้อผิดพลาดในระบบ: " + err.message };
   }
 
+  // ส่งตารางที่ถูกแก้ในคำขอนี้ไปสำเนา Supabase ทันที (ระยะ 2.4 — 18 ธ.ค. 2569) ไม่โยน error
+  if (typeof SB_flushDirtyTables === "function") SB_flushDirtyTables();
+
   // เอา perfDetail ออกจากผลลัพธ์ก่อนเสมอ (ข้อมูลภายใน ไม่ส่งกลับหน้าเว็บ)
   let batchDetail = "";
   if (result && result.perfDetail !== undefined) {
@@ -1284,6 +1287,8 @@ function invalidateSheetCache(sheetName) {
   cache.removeAll(["sheetcache_" + sheetName, "sheetcache_" + sheetName + "_big"]); // กุญแจรูปแบบเดิม (ก่อน 17 ธ.ค.)
   if (SHEET_MEMO) delete SHEET_MEMO[sheetName];
   if (REQUEST_JSON_MEMO) delete REQUEST_JSON_MEMO[sheetName];
+  // จดว่าชีตนี้ถูกแก้ -> ท้าย doPost ส่งไปสำเนา Supabase ทันที (ระยะ 2.4 — 18 ธ.ค. 2569)
+  if (typeof SB_markDirty === "function") SB_markDirty(sheetName);
 }
 
 /**
@@ -6198,6 +6203,8 @@ function handleSaveStudentScores(body) {
   }
 
   // กันชนกันตอนมีครูหลายคนบันทึกคะแนนพร้อมกัน (รองรับสูงสุด ~80 คนพร้อมกัน)
+  let sbScoreUpserts = null; // แถวที่แก้/เพิ่ม + ScoreID ที่ลบ -> ส่งไปสำเนา Supabase หลังปล่อย lock (ระยะ 2.4)
+  let sbScoreDeletes = null;
   const lock = LockService.getScriptLock();
   const gotLock = lock.tryLock(20000); // รอคิวสูงสุด 20 วินาที
   if (!gotLock) {
@@ -6371,6 +6378,7 @@ function handleSaveStudentScores(body) {
     const lastScoreIdBeforeAppend = keyBlock.length > 0 ? keyBlock[keyBlock.length - 1][kScoreId] : "";
 
     // เพิ่มแถวใหม่ (คะแนนที่ยังไม่เคยมีมาก่อน) — เลข ScoreID ต่อจากเลขสูงสุดที่อ่านไว้ในขั้นที่ 1
+    let sbNewRows = [];
     if (rowsToAppend.length > 0) {
       const newRows = rowsToAppend.map((s, i) => [
         "SCR" + String(firstNewScoreNum + i).padStart(6, "0"),
@@ -6389,6 +6397,7 @@ function handleSaveStudentScores(body) {
       const needMaxRows = appendAt + newRows.length;
       if (sheet.getMaxRows() < needMaxRows) sheet.insertRowsAfter(sheet.getMaxRows(), needMaxRows - sheet.getMaxRows() + 500);
       sheet.getRange(appendAt + 1, 1, newRows.length, 9).setValues(newRows);
+      sbNewRows = newRows;
       if (rowsToDelete.length === 0 && appendAt === lastRow) {
         // เพิ่มต่อท้ายอย่างเดียว: ต่อท้ายสารบัญเดิม (ภายใน lock) แทนการทิ้งทั้งชุด
         try {
@@ -6413,9 +6422,21 @@ function handleSaveStudentScores(body) {
         " | อ่านคอลัมน์กรอง " + (tKeys - tStart) + " ms, อ่านรายละเอียด " + (tDetail - tKeys) + " ms, เขียน " + (Date.now() - tDetail) + " ms"
     );
 
+    // เตรียมการเปลี่ยนแปลงสำหรับสำเนา Supabase (ลำดับคอลัมน์ ScoreID..Score เหมือนชีต) — ระยะ 2.4
+    sbScoreUpserts = changedRows
+      .map((rowNum) => {
+        const k = keyBlock[rowNum - 2];
+        const d = detailByRow[rowNum];
+        return [k[kScoreId], k[kStudent], k[kClass], k[kSubject], k[kYear], k[kSem], d[dComp], d[dSub], newScoreByRow[rowNum]];
+      })
+      .concat(sbNewRows);
+    sbScoreDeletes = rowsToDelete.map((rowNum) => keyBlock[rowNum - 2][kScoreId]);
+
     return { status: "success" };
   } finally {
     lock.releaseLock();
+    // ส่งไปสำเนา Supabase หลังปล่อย lock แล้ว (ครูคนถัดไปไม่ต้องรอ) ไม่โยน error — ระยะ 2.4
+    if (sbScoreUpserts && typeof SB_pushScoreChanges === "function") SB_pushScoreChanges(sbScoreUpserts, sbScoreDeletes);
   }
 }
 

@@ -18,6 +18,7 @@
 //   SupabaseSync_5_Status           ดูผลซิงก์รอบล่าสุด
 //   SupabaseSync_Tick               งานซิงก์ 1 รอบ (ตัวตั้งเวลาเรียกเอง; กดรันเองก็ได้ ไม่มีผลเสีย)
 //   SB_pushSessionCreated / SB_pushSessionDeleted  ส่ง session ไป Supabase ทันทีตอน login/logout (เรียกจาก Code.gs; ไม่โยน error เด็ดขาด)
+//   SB_pushScoreChanges / SB_markDirty / SB_flushDirtyTables  ส่งคะแนน/ตารางที่เพิ่งแก้ไปทันที (ระยะ 2.4; ไม่โยน error เด็ดขาด)
 // =====================================================================
 
 // ตาราง = ชีตในไฟล์หลัก; คอลัมน์เรียงตามชีต; pk = คอลัมน์ที่ใช้ระบุแถว
@@ -462,4 +463,59 @@ function SB_pushSessionCreated(token, userId, createdIso, expiresIso) {
 
 function SB_pushSessionDeleted(token) {
   return SB_tryPush_("session-", () => SB_delete_("Sessions", "SessionToken", String(token)));
+}
+
+// =====================================================================
+// ส่งทันทีหลังบันทึก (ระยะ 2.4 — 18 ธ.ค. 2569)
+// - คะแนน: handleSaveStudentScores ส่งเฉพาะแถวที่แก้/เพิ่ม/ลบ (หลังปล่อย script lock แล้ว)
+// - ตารางอื่น: invalidateSheetCache(ชื่อชีต) จดไว้ -> ท้าย doPost ส่งทั้งตาราง (ws_merge เขียนเฉพาะแถวที่เปลี่ยน)
+// ไม่โยน error ไม่ว่ากรณีใด; ส่งไม่สำเร็จ -> ซิงก์ทุก 5 นาทีเก็บตก
+// =====================================================================
+var SB_DIRTY = null;
+
+function SB_markDirty(sheetName) {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(SB_TABLES, sheetName)) return;
+    if (!SB_DIRTY) SB_DIRTY = {};
+    SB_DIRTY[sheetName] = true;
+  } catch (e) {}
+}
+
+function SB_flushDirtyTables() {
+  let names = [];
+  try {
+    names = SB_DIRTY ? Object.keys(SB_DIRTY) : [];
+    SB_DIRTY = null;
+  } catch (e) {
+    return;
+  }
+  names.forEach((t) => {
+    let rows = null;
+    try {
+      rows = SB_readMainSheet_(t).rows; // อ่านชีตไม่ผ่าน (เช่นหัวคอลัมน์ผิด) = ปัญหาข้อมูล ไม่ใช่ Supabase ล่ม -> ข้ามตารางนี้
+    } catch (e) {
+      try { console.error("SupabaseSync flush read " + t + ": " + (e && e.message)); } catch (e2) {}
+      return;
+    }
+    SB_tryPush_("table:" + t, () => SB_rpc_("ws_merge", { p_table: t, p_filter_col: null, p_filter_vals: null, p_rows: rows }));
+  });
+}
+
+// upsertRows: แถวคะแนนตามลำดับ SB_SCORES_COLS (ค่าแบบในชีต), deleteIds: ScoreID ที่ลบ
+function SB_pushScoreChanges(upsertRows, deleteIds) {
+  try {
+    upsertRows = upsertRows || [];
+    deleteIds = deleteIds || [];
+    if (!upsertRows.length && !deleteIds.length) return true;
+  } catch (e) {
+    return false;
+  }
+  return SB_tryPush_("scores", () => {
+    const ups = upsertRows.map((r) => {
+      const o = {};
+      SB_SCORES_COLS.forEach((c, i) => (o[c] = SB_cellText_(r[i])));
+      return o;
+    });
+    SB_rpc_("ws_score_apply", { p_upserts: ups, p_deletes: deleteIds.map((x) => String(x)) });
+  });
 }
