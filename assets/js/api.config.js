@@ -14,6 +14,26 @@ const GAS_API_URL = "https://script.google.com/macros/s/AKfycbz-8xNX3j0o__QyrJVg
  * ถอยกลับทันที: ลบชื่อ action ออกจาก FAST_ACTIONS
  * ============================================================ */
 const FAST_API_URL = "/api/fast";
+
+// เว็บจริง vs เว็บทดลอง (18 ธ.ค. 2569): ไฟล์นี้ใช้ร่วมกันทั้งสองสาขา
+// - เว็บทดลอง (โดเมนที่มี -git-supabase-preview-): ใช้โหมดตาม FAST_ACTIONS (fastcheck) + แสดงป้ายมุมซ้ายล่าง
+// - เว็บจริง: ทุกคำสั่งใน FAST_ACTIONS ใช้ FAST_PROD_MODE และไม่แสดงป้าย
+//   "shadow" = ครูเห็นผลจาก Apps Script เหมือนเดิม 100% ทางด่วนทำงานเบื้องหลังเพื่อเก็บผลเทียบ
+//   เปิดทางด่วนจริง: เปลี่ยนเป็น "fastcheck" | ถอยกลับทั้งหมด: เปลี่ยนเป็น "off"
+const FAST_PROD_MODE = "shadow";
+const FAST_IS_PREVIEW = (function () {
+  try {
+    return String(window.location.hostname).indexOf("-git-supabase-preview-") !== -1;
+  } catch (err) {
+    return false;
+  }
+})();
+function fastModeFor(action) {
+  const m = FAST_ACTIONS[action];
+  if (!m) return "off";
+  return FAST_IS_PREVIEW ? m : FAST_PROD_MODE;
+}
+
 const FAST_ACTIONS = {
   getDashboardData: "fastcheck",
   getTeacherSubjectsPageData: "fastcheck",
@@ -84,6 +104,7 @@ function fastDiffPath(a, b, path) {
 }
 
 function fastShowBadge(text, ok) {
+  if (!FAST_IS_PREVIEW) return; // เว็บจริงไม่แสดงป้าย
   try {
     let el = document.getElementById("ws-fast-badge");
     if (!el) {
@@ -147,7 +168,7 @@ function fastHoldStart() {
 }
 
 async function callApi(action, payload = {}) {
-  let mode = FAST_ACTIONS[action] || "off";
+  let mode = fastModeFor(action);
   if (mode !== "off" && fastHoldActive()) mode = "off";
   if (mode === "fast") {
     const r = await callFastApi(action, payload);
