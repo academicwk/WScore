@@ -445,16 +445,72 @@ function SupabaseSync_5_Status() {
 // =====================================================================
 const SB_DOWN_KEY = "sb_down";
 
+// ธงต่อคำขอ (18 ธ.ค. 2569): การส่งทันทีในคำขอนี้ล้มเหลว/ถูกข้าม -> สำเนา Supabase อาจตามไม่ทัน
+// doPost แนบ _sbStale: true ในผลลัพธ์ -> หน้าเว็บของผู้บันทึกพักทางด่วนชั่วคราว (อ่านจาก Apps Script แทน)
+// และนัดซิงก์ตามเก็บ (SupabaseSync_CatchUp) ให้ทันทีโดยไม่ขึ้นกับช่วงเวลา 06:00–20:59
+var SB_STALE = false;
+function SB_wasStale() {
+  return SB_STALE === true;
+}
+function SB_markStale_() {
+  SB_STALE = true;
+  SB_scheduleCatchUp_();
+}
+
+const SB_CATCHUP_HANDLER = "SupabaseSync_CatchUp";
+const SB_CATCHUP_MAX_RETRY = 6; // ซิงก์ตามเก็บไม่สำเร็จ นัดซ้ำได้สูงสุด 6 ครั้ง (~1 ชั่วโมง) แล้วรอรอบปกติ
+
+function SB_scheduleCatchUp_() {
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache.get("sb_catchup_scheduled")) return;
+    cache.put("sb_catchup_scheduled", "1", 1200);
+    const exists = ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === SB_CATCHUP_HANDLER);
+    // 6 นาที = หลังธง sb_down (5 นาที) หมดอายุ
+    if (!exists) ScriptApp.newTrigger(SB_CATCHUP_HANDLER).timeBased().after(6 * 60 * 1000).create();
+  } catch (e) {
+    try { console.error("SupabaseSync schedule catch-up: " + (e && e.message)); } catch (e2) {}
+  }
+}
+
+// ถูกนัดรันอัตโนมัติหลังส่งทันทีล้มเหลว (กดรันเองได้)
+function SupabaseSync_CatchUp() {
+  const cache = CacheService.getScriptCache();
+  try {
+    ScriptApp.getProjectTriggers().forEach((t) => {
+      if (t.getHandlerFunction() === SB_CATCHUP_HANDLER) ScriptApp.deleteTrigger(t);
+    });
+  } catch (e) {}
+  cache.remove("sb_catchup_scheduled");
+  const summary = String(SupabaseSync_Tick(true));
+  const failed = summary.indexOf("ผิดพลาด") !== -1 || summary.indexOf("รอบก่อนยังทำงานอยู่") !== -1;
+  if (failed) {
+    const n = Number(cache.get("sb_catchup_retry") || 0) + 1;
+    if (n <= SB_CATCHUP_MAX_RETRY) {
+      cache.put("sb_catchup_retry", String(n), 21600);
+      SB_scheduleCatchUp_();
+    }
+  } else {
+    cache.remove("sb_catchup_retry");
+  }
+  Logger.log("ซิงก์ตามเก็บ: " + summary);
+  return summary;
+}
+
 function SB_tryPush_(label, fn) {
   try {
     const p = PropertiesService.getScriptProperties();
     if (!p.getProperty("SUPABASE_URL") || !p.getProperty("SUPABASE_SECRET_KEY")) return false;
-    if (CacheService.getScriptCache().get(SB_DOWN_KEY)) return false;
+    if (CacheService.getScriptCache().get(SB_DOWN_KEY)) {
+      SB_markStale_();
+      return false;
+    }
     fn();
     return true;
   } catch (e) {
     try { CacheService.getScriptCache().put(SB_DOWN_KEY, "1", 300); } catch (e2) {}
     try { console.error("SupabaseSync push " + label + ": " + (e && e.message)); } catch (e3) {}
+    SB_markStale_();
     return false;
   }
 }
@@ -531,6 +587,7 @@ function SB_flushDirtyTables(action, result) {
       rows = SB_readMainSheet_(t).rows; // อ่านชีตไม่ผ่าน (เช่นหัวคอลัมน์ผิด) = ปัญหาข้อมูล ไม่ใช่ Supabase ล่ม -> ข้ามตารางนี้
     } catch (e) {
       try { console.error("SupabaseSync flush read " + t + ": " + (e && e.message)); } catch (e2) {}
+      SB_markStale_();
       return;
     }
     SB_tryPush_("table:" + t, () => SB_rpc_("ws_merge", { p_table: t, p_filter_col: null, p_filter_vals: null, p_rows: rows }));
