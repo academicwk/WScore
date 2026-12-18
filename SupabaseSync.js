@@ -98,6 +98,16 @@ function SB_cellText_(v) {
   return String(v);
 }
 
+// ข้อความที่หน้าตาเหมือนตัวเลข/วันที่ ISO/จริงเท็จ (ถ้าไม่จดไว้ ทางด่วนจะเข้าใจผิดว่าเป็นชนิดนั้น) — 18 ธ.ค. 2569
+const SB_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+function SB_isAmbiguousText_(v) {
+  if (typeof v !== "string" || v === "") return false;
+  if (v === "true" || v === "false") return true;
+  if (SB_ISO_RE.test(v)) return true;
+  const n = Number(v);
+  return !isNaN(n) && String(n) === v;
+}
+
 function SB_cellType_(v) {
   if (v === "" || v === null || v === undefined) return "";
   if (Object.prototype.toString.call(v) === "[object Date]") return "date";
@@ -129,13 +139,18 @@ function SB_readValues_(values, label, expectedCols, withRow) {
     const row = values[r];
     if (!row.some((cell) => cell !== "" && cell !== null)) continue;
     const obj = {};
+    const textFlags = [];
     expectedCols.forEach((c, k) => {
       const v = row[idx[k]];
       obj[c] = SB_cellText_(v);
       const t = SB_cellType_(v);
       if (t) types[c][t] = true;
+      if (withRow && SB_isAmbiguousText_(v)) textFlags.push(c);
     });
-    if (withRow) obj._row = r + 1;
+    if (withRow) {
+      obj._row = r + 1;
+      obj._s = textFlags.join(","); // คอลัมน์ที่ในชีตเป็น "ข้อความ" แม้หน้าตาเหมือนตัวเลข/วันที่
+    }
     rows.push(obj);
   }
   return { rows: rows, types: types };
@@ -325,7 +340,7 @@ function SB_md5Hex_(s) {
 
 function SB_rowsFingerprint_(cols, rows) {
   // รวม "_row" (ถ้ามี) ด้วย: แถวสลับตำแหน่งในชีตก็ต้องซิงก์ลำดับใหม่ — 18 ธ.ค. 2569
-  return SB_md5Hex_(JSON.stringify(rows.map((r) => cols.map((c) => r[c]).concat(r._row === undefined ? [] : [r._row]))));
+  return SB_md5Hex_(JSON.stringify(rows.map((r) => cols.map((c) => r[c]).concat(r._row === undefined ? [] : [r._row, r._s]))));
 }
 
 function SupabaseSync_Tick(force) {
