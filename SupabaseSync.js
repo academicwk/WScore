@@ -13,6 +13,10 @@
 //   SupabaseSync_0_CheckConnection  ทดสอบการเชื่อมต่อ (อ่านอย่างเดียว)
 //   SupabaseSync_1_LoadAll          คัดลอกข้อมูลทุกชีตไปแทนที่ข้อมูลใน Supabase ทั้งหมด
 //   SupabaseSync_2_Verify           ตรวจเทียบจำนวนแถว + ลายนิ้วมือข้อมูล ชีต ↔ Supabase (อ่านอย่างเดียว)
+//   SupabaseSync_3_StartAutoSync    เปิดซิงก์อัตโนมัติทุก 5 นาที (เวลา 06:00–20:59 น.)
+//   SupabaseSync_4_StopAutoSync     ปิดซิงก์อัตโนมัติ
+//   SupabaseSync_5_Status           ดูผลซิงก์รอบล่าสุด
+//   SupabaseSync_Tick               งานซิงก์ 1 รอบ (ตัวตั้งเวลาเรียกเอง; กดรันเองก็ได้ ไม่มีผลเสีย)
 // =====================================================================
 
 // ตาราง = ชีตในไฟล์หลัก; คอลัมน์เรียงตามชีต; pk = คอลัมน์ที่ใช้ระบุแถว
@@ -295,4 +299,120 @@ function SupabaseSync_2_Verify() {
   lines.push("ใช้เวลา " + Math.round((Date.now() - t0) / 1000) + " วินาที");
   Logger.log(lines.join("\n"));
   return { ok: allOk, lines: lines };
+}
+
+// =====================================================================
+// ซิงก์อัตโนมัติ (18 ธ.ค. 2569) — อ่านชีตอย่างเดียว เหมือนส่วนบน
+// ทุกรอบ: อ่านทุกชีต -> เทียบลายนิ้วมือกับรอบก่อน -> ส่งเฉพาะชีตที่เปลี่ยนไป ws_merge
+// (ws_merge ฝั่ง Supabase เขียนเฉพาะแถวที่เพิ่ม/แก้/ลบจริง แถวที่ไม่เปลี่ยนไม่ถูกเขียน)
+// ไม่ใช้ script lock (ไม่แย่งคิวกับครูที่กำลังบันทึก) — ถ้าอ่านตอนครูบันทึกค้างครึ่งทาง รอบถัดไปจะเห็นว่าเปลี่ยนและซิงก์ใหม่เอง
+// =====================================================================
+const SB_TICK_HANDLER = "SupabaseSync_Tick";
+const SB_TICK_MINUTES = 5;
+const SB_TICK_HOUR_FROM = 6; // 06:00
+const SB_TICK_HOUR_TO = 20; // ถึง 20:59
+const SB_STATE_KEY = "SB_SYNC_STATE";
+const SB_LAST_KEY = "SB_SYNC_LAST";
+
+function SB_md5Hex_(s) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, s, Utilities.Charset.UTF_8);
+  return bytes.map((b) => ((b + 256) % 256).toString(16).padStart(2, "0")).join("");
+}
+
+function SB_rowsFingerprint_(cols, rows) {
+  return SB_md5Hex_(JSON.stringify(rows.map((r) => cols.map((c) => r[c]))));
+}
+
+function SupabaseSync_Tick(force) {
+  const manual = force === true || (force && force.manual === true);
+  const hour = Number(Utilities.formatDate(new Date(), "Asia/Bangkok", "H"));
+  if (!manual && (hour < SB_TICK_HOUR_FROM || hour > SB_TICK_HOUR_TO)) return "นอกเวลาซิงก์";
+
+  const cache = CacheService.getScriptCache();
+  if (cache.get("sb_tick_running")) return "รอบก่อนยังทำงานอยู่";
+  cache.put("sb_tick_running", "1", 280);
+
+  const t0 = Date.now();
+  const props = PropertiesService.getScriptProperties();
+  let state = {};
+  try { state = JSON.parse(props.getProperty(SB_STATE_KEY) || "{}"); } catch (e) { state = {}; }
+  state.h = state.h || {};
+  state.c = state.c || {};
+  const changed = [];
+  const errors = [];
+
+  try {
+    // ชีตในไฟล์หลัก (ส่งทั้งตาราง)
+    Object.keys(SB_TABLES).forEach((t) => {
+      try {
+        const rows = SB_readMainSheet_(t).rows;
+        const fp = SB_rowsFingerprint_(SB_TABLES[t].cols, rows);
+        if (state.h[t] === fp) return;
+        const r = SB_rpc_("ws_merge", { p_table: t, p_filter_col: null, p_filter_vals: null, p_rows: rows });
+        state.h[t] = fp;
+        changed.push(t + " (แก้/เพิ่ม " + r.upserted + ", ลบ " + r.deleted + ")");
+      } catch (e) {
+        errors.push(t + ": " + e.message);
+      }
+    });
+
+    // คะแนน: ทีละชีตปี/ระดับชั้น (ขอบเขต = ห้องที่อยู่ในชีตนี้ทั้งรอบนี้และรอบก่อน)
+    getScoreStoreConfigs().forEach((cfg) => {
+      const key = String(cfg.StoreKey).trim();
+      try {
+        const sheet = SpreadsheetApp.openById(String(cfg.SpreadsheetID).trim()).getSheetByName(String(cfg.SheetName).trim());
+        if (!sheet) throw new Error("ไม่พบชีต " + cfg.SheetName);
+        const rows = SB_readValues_(sheet.getDataRange().getValues(), "ชีตคะแนน " + cfg.SheetName, SB_SCORES_COLS).rows;
+        SB_checkPk_(rows, ["ScoreID"], "ชีตคะแนน " + cfg.SheetName);
+        const fp = SB_rowsFingerprint_(SB_SCORES_COLS, rows);
+        if (state.h["S:" + key] === fp) return;
+        const classSet = {};
+        rows.forEach((r) => { classSet[r.ClassID] = true; });
+        const nowClasses = Object.keys(classSet);
+        const scope = nowClasses.concat((state.c[key] || []).filter((c) => !classSet[c]));
+        if (!scope.length && !rows.length) { state.h["S:" + key] = fp; state.c[key] = []; return; }
+        const r = SB_rpc_("ws_merge", { p_table: SB_SCORES_TABLE, p_filter_col: "ClassID", p_filter_vals: scope, p_rows: rows });
+        state.h["S:" + key] = fp;
+        state.c[key] = nowClasses;
+        changed.push(cfg.SheetName + " (แก้/เพิ่ม " + r.upserted + ", ลบ " + r.deleted + ")");
+      } catch (e) {
+        errors.push(String(cfg.SheetName) + ": " + e.message);
+      }
+    });
+
+    props.setProperty(SB_STATE_KEY, JSON.stringify(state));
+  } finally {
+    cache.remove("sb_tick_running");
+  }
+
+  const when = Utilities.formatDate(new Date(), "Asia/Bangkok", "d/M/yyyy HH:mm:ss");
+  const summary = when + " | " + Math.round((Date.now() - t0) / 1000) + " วิ | " +
+    (changed.length ? "ซิงก์: " + changed.join(", ") : "ไม่มีอะไรเปลี่ยน") +
+    (errors.length ? " | ผิดพลาด: " + errors.join(" ; ") : "");
+  props.setProperty(SB_LAST_KEY, summary.slice(0, 8000));
+  if (errors.length) console.error("SupabaseSync_Tick: " + summary);
+  Logger.log(summary);
+  return summary;
+}
+
+function SupabaseSync_3_StartAutoSync() {
+  SB_config_(); // ตรวจว่าตั้งค่ากุญแจแล้ว
+  SupabaseSync_4_StopAutoSync(true);
+  ScriptApp.newTrigger(SB_TICK_HANDLER).timeBased().everyMinutes(SB_TICK_MINUTES).create();
+  Logger.log("เปิดซิงก์อัตโนมัติแล้ว: ทุก " + SB_TICK_MINUTES + " นาที เวลา " + SB_TICK_HOUR_FROM + ":00–" + SB_TICK_HOUR_TO + ":59 น.\nกำลังซิงก์รอบแรกทันที...");
+  Logger.log(SupabaseSync_Tick(true));
+}
+
+function SupabaseSync_4_StopAutoSync(quiet) {
+  let n = 0;
+  ScriptApp.getProjectTriggers().forEach((t) => {
+    if (t.getHandlerFunction() === SB_TICK_HANDLER) { ScriptApp.deleteTrigger(t); n++; }
+  });
+  if (quiet !== true) Logger.log(n ? "ปิดซิงก์อัตโนมัติแล้ว" : "ซิงก์อัตโนมัติไม่ได้เปิดอยู่");
+}
+
+function SupabaseSync_5_Status() {
+  const on = ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === SB_TICK_HANDLER);
+  Logger.log("ซิงก์อัตโนมัติ: " + (on ? "เปิดอยู่" : "ปิดอยู่") + "\nรอบล่าสุด: " +
+    (PropertiesService.getScriptProperties().getProperty(SB_LAST_KEY) || "ยังไม่เคยซิงก์"));
 }
