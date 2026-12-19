@@ -169,7 +169,7 @@ function renderGrid() {
             (s, c) => `<td class="px-1 py-1 text-center">
               <input type="text" inputmode="decimal" autocomplete="off"
                 class="grade-cell w-14 text-center border border-gray-200 rounded px-1 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-wprimary/30 disabled:bg-gray-100 disabled:text-gray-400"
-                data-row="${r}" data-col="${c}" value="${escapeHtml(res[s.subjectId] !== undefined ? res[s.subjectId] : "")}" ${checked ? "" : "disabled"}>
+                data-row="${r}" data-col="${c}" value="${escapeHtml(res[s.subjectId] !== undefined ? res[s.subjectId] : s.isPassFail ? "ผ" : "")}" ${checked ? "" : "disabled"}>
             </td>`
           )
           .join("")}
@@ -307,8 +307,13 @@ function updateStatus() {
   const total = histData.students.length;
   const bad = document.querySelectorAll('.grade-cell[data-bad="1"]').length;
   const filledByRow = {};
+  const startedByRow = {}; // นับเฉพาะวิชาที่ไม่ใช่กิจกรรม (กิจกรรมใส่ "ผ" รอไว้ให้อัตโนมัติ)
   document.querySelectorAll(".grade-cell").forEach((cell) => {
-    if (!cell.disabled && String(cell.value).trim() !== "") filledByRow[cell.dataset.row] = (filledByRow[cell.dataset.row] || 0) + 1;
+    if (!cell.disabled && String(cell.value).trim() !== "") {
+      const r = cell.dataset.row;
+      filledByRow[r] = (filledByRow[r] || 0) + 1;
+      if (!histData.subjects[Number(cell.dataset.col)].isPassFail) startedByRow[r] = (startedByRow[r] || 0) + 1;
+    }
   });
   const completeRows = Object.keys(filledByRow).filter((r) => filledByRow[r] === histData.subjects.length).length;
 
@@ -318,7 +323,7 @@ function updateStatus() {
   document.querySelectorAll(".grade-cell").forEach((cell) => {
     const r = cell.dataset.row;
     const isBlank = String(cell.value).trim() === "";
-    const mark = !cell.disabled && isBlank && (filledByRow[r] || 0) > 0;
+    const mark = !cell.disabled && isBlank && (startedByRow[r] || 0) > 0;
     cell.classList.toggle("bg-amber-100", mark);
     cell.classList.toggle("border-amber-400", mark);
     if (mark && !partialSeen[r]) {

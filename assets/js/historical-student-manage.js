@@ -237,7 +237,7 @@ async function copyOurs() {
     subjectName: s.subjectName,
     subjectType: s.subjectType,
     credit: s.credit,
-    grade: oldGrade[s.subjectId] || "",
+    grade: oldGrade[s.subjectId] || (s.subjectType === "กิจกรรมพัฒนาผู้เรียน" ? "ผ" : ""),
     source: "",
   }));
   hsDirty = true;
@@ -297,6 +297,11 @@ function onRowInput(e) {
   const i = Number(t.dataset.i);
   hsRows[i][t.dataset.f] = t.value;
   hsDirty = true;
+  if (t.dataset.f === "subjectType" && t.value === "กิจกรรมพัฒนาผู้เรียน" && !String(hsRows[i].grade || "").trim()) {
+    hsRows[i].grade = "ผ"; // กิจกรรมใส่ "ผ" รอไว้
+    const gi = t.closest("tr").querySelector('input[data-f="grade"]');
+    if (gi) gi.value = "ผ";
+  }
   if (e.type === "change" || t.dataset.f === "grade") {
     // อัปเดตสถานะ/สีของแถวนั้นโดยไม่วาดใหม่ทั้งตาราง (กันเคอร์เซอร์หลุด)
     const tr = t.closest("tr");
