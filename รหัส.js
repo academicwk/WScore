@@ -55,6 +55,8 @@ const ACTION_ROLES = {
   getHistoricalEntryPageData: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   saveHistoricalResults: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   getHistoricalStudentPageData: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  getPt01PageData: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  generatePt01Report: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   saveHistoricalStudentResults: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   getStudents: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   addStudent: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
@@ -345,6 +347,12 @@ function doPost(e) {
         break;
       case "getHistoricalStudentPageData":
         result = handleGetHistoricalStudentPageData(body);
+        break;
+      case "getPt01PageData":
+        result = handleGetPt01PageData(body);
+        break;
+      case "generatePt01Report":
+        result = handleGeneratePt01Report(body);
         break;
       case "saveHistoricalStudentResults":
         result = handleSaveHistoricalStudentResults(body);
@@ -9235,4 +9243,604 @@ function setupSessionCleanupTrigger() {
   }
   ScriptApp.newTrigger("cleanupExpiredSessions").timeBased().everyDays(1).atHour(3).create();
   Logger.log("ตั้ง trigger ล้างเซสชันรายวัน (ตี 3) เรียบร้อย");
+}
+// =====================================================================
+// ===== ปถ.01 (ปพ.7) ใบรับรองผลการเรียน — 20 ธ.ค. 2569 =====
+// แม่แบบ: ไฟล์ "ปถ.01.xlsx" ของผู้ใช้ (ชีต Template_Transcript) แปลงเป็น Google ชีต
+//   A1 เลขที่ · A5/E5 ชื่อ/เลขประชาชน · A6/E6 เลขประจำตัว/วันเกิด · A7/E7 บิดา/มารดา · A8 สถานภาพ
+//   แถว 10 หัวปี (A/D/G) · แถว 11-27 รายวิชา (A ชื่อ, B ชั่วโมง, C เกรด / D-F / G-I)
+//   แถว 29-37 คอลัมน์ A-C สรุปรายวิชาพื้นฐาน + แยกชั้นปี · G28-I38 กลุ่มสาระ · C40 วันที่ออก · D48/F48 ผู้ลงนาม
+// กติกา (ตรวจกับตัวอย่างที่ผู้ใช้ทำมือ 16853 ตรงทุกค่า):
+//   - ช่วงชั้น ป.4-6 (หรือ ป.1-3) แสดง 3 ปี ปีปัจจุบันแสดงหัวปีอย่างเดียว
+//   - ใช้เฉพาะปีที่จบแล้ว (ผลใน HistoricalResults) ไม่รวมกิจกรรมพัฒนาผู้เรียน
+//   - ชั่วโมง = หน่วยกิต x 40, ผลการเรียนเฉลี่ย = ถ่วงด้วยชั่วโมง ปัดทศนิยม 2 ตำแหน่ง (ปัดครึ่งขึ้น)
+//   - กลุ่มสาระ = พื้นฐาน + เพิ่มเติม ตามอักษรตัวแรกของรหัสวิชา
+// เลขที่: รันต่อเนื่องตามปี พ.ศ. ที่ออก บันทึกในชีต Pt01Issues (สร้างด้วย Pt01_1_CreateLog ใน CurriculumSetup.js)
+// =====================================================================
+const PT01_TEMPLATE_FILE_ID = "1dsLZ0A5SLEAHb9F5m1SeTVXorh60pCxi1PVnBKT1rvY";
+const PT01_LOG_SHEET = "Pt01Issues";
+const PT01_LOG_HEADERS = ["IssueID", "DocNo", "IssueYear", "StudentID", "StudentName", "ClassID", "GradeLevel", "IssueDate", "RegistrarName", "DirectorName", "Mode", "IssuedBy", "IssuedAt", "Status"];
+const PT01_THAI_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+const PT01_GROUPS = [
+  { key: "ท", label: "ภาษาไทย" },
+  { key: "ค", label: "คณิตศาสตร์" },
+  { key: "ว", label: "วิทยาศาสตร์และเทคโนโลยี" },
+  { key: "ส", label: "สังคมศึกษา ศาสนาและวัฒนธรรม" },
+  { key: "พ", label: "สุขศึกษาและพลศึกษา" },
+  { key: "ศ", label: "ศิลปะ" },
+  { key: "ง", label: "การงานอาชีพ" },
+  { key: "อ", label: "ภาษาต่างประเทศ" },
+  { key: "IS", label: "การศึกษาค้นคว้าด้วยตนเอง (IS)" },
+];
+const PT01_FOREIGN_PREFIX = { "อ": 1, "จ": 1, "ญ": 1, "ฝ": 1, "ซ": 1, "ร": 1, "ม": 1 };
+
+// ปัดทศนิยม 2 ตำแหน่งแบบปัดครึ่งขึ้น (กันเศษทศนิยมของเลขฐานสอง เช่น 2.375)
+function pt01Round2_(x) {
+  return Math.round(x * 100 + 1e-7) / 100;
+}
+
+function pt01Avg_(rows) {
+  let hours = 0;
+  let sum = 0;
+  rows.forEach((r) => {
+    if (typeof r.gradeNum !== "number") return;
+    hours += r.hours;
+    sum += r.gradeNum * r.hours;
+  });
+  return { hours: hours, gpa: hours > 0 ? pt01Round2_(sum / hours) : null };
+}
+
+function pt01GroupKey_(row) {
+  if (/ค้นคว้า|\bIS\b/i.test(row.subjectName) || /^I/i.test(row.subjectId)) return "IS";
+  const p = String(row.subjectId).charAt(0);
+  if (PT01_FOREIGN_PREFIX[p]) return "อ";
+  return p;
+}
+
+// "2014-06-12" (ค.ศ.) หรือ Date -> "12 มิถุนายน พ.ศ. 2557"
+function pt01ThaiDate_(v) {
+  let d = null;
+  if (v instanceof Date) d = v;
+  else {
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(String(v || "").trim());
+    if (m) {
+      let y = Number(m[1]);
+      if (y > 2400) y -= 543;
+      d = new Date(y, Number(m[2]) - 1, Number(m[3]));
+    }
+  }
+  if (!d || isNaN(d.getTime())) return String(v || "");
+  return d.getDate() + " " + PT01_THAI_MONTHS[d.getMonth()] + " พ.ศ. " + (d.getFullYear() + 543);
+}
+
+function pt01GradeWord_(n) {
+  return "ประถมศึกษาปีที่ " + n;
+}
+
+/**
+ * ข้อมูลที่ใช้ร่วมกันของทุกคน (อ่านครั้งเดียวต่อคำขอ)
+ */
+function pt01Context_() {
+  const info = curriculumYearInfo_("");
+  const cur = info.years.find((y) => String(y.AcademicYearID) === String(info.currentYearId));
+  const yearIdByYear = {};
+  const yearById = {};
+  info.years.forEach((y) => {
+    yearIdByYear[String(y.Year)] = String(y.AcademicYearID);
+    yearById[String(y.AcademicYearID)] = String(y.Year);
+  });
+  const subjectById = {};
+  getSheetData("Subjects").forEach((s) => (subjectById[String(s.SubjectID).trim()] = s));
+  const curriculum = {}; // ปี -> ชั้น -> รหัส -> แถว
+  getSheetData("CurriculumYears").forEach((r) => {
+    const y = String(r.AcademicYearID).trim();
+    const g = String(r.GradeLevel).trim();
+    const sid = String(r.SubjectID).trim();
+    const useOwn = String(r.SubjectName === undefined || r.SubjectName === null ? "" : r.SubjectName).trim() !== "";
+    const src = useOwn ? r : subjectById[sid] || r;
+    curriculum[y] = curriculum[y] || {};
+    curriculum[y][g] = curriculum[y][g] || {};
+    curriculum[y][g][sid] = { name: src.SubjectName, type: src.SubjectType, credit: src.Credit, orderIndex: r.OrderIndex };
+  });
+  const histByStudent = {};
+  getSheetData(HIST_SHEET).forEach((r) => {
+    const k = String(r.StudentID).trim();
+    (histByStudent[k] = histByStudent[k] || []).push(r);
+  });
+  const studentById = {};
+  getSheetData("Students").forEach((s) => (studentById[String(s.StudentID).trim()] = s));
+  return {
+    info: info,
+    currentYearId: String(info.currentYearId),
+    currentYear: cur ? Number(cur.Year) : NaN,
+    yearIdByYear: yearIdByYear,
+    yearById: yearById,
+    subjectById: subjectById,
+    curriculum: curriculum,
+    histByStudent: histByStudent,
+    studentById: studentById,
+  };
+}
+
+/**
+ * คำนวณเนื้อหาใบรับรองของนักเรียน 1 คน (ไม่แตะชีต) — currentGradeLevel เช่น "ป.6"
+ */
+function buildPt01Data_(ctx, studentId, currentGradeLevel) {
+  const sid = String(studentId).trim();
+  const g = histGradeNumber_(currentGradeLevel);
+  if (isNaN(g)) return { error: "ระดับชั้นไม่รองรับ (เฉพาะ ป.1-ป.6)" };
+  const st = ctx.studentById[sid];
+  if (!st) return { error: "ไม่พบข้อมูลนักเรียน " + sid };
+  const blockStart = g <= 3 ? 1 : 4;
+  const blockGrades = [blockStart, blockStart + 1, blockStart + 2];
+  const hist = ctx.histByStudent[sid] || [];
+  const own = (v) => String(v === undefined || v === null ? "" : v).trim();
+
+  const columns = blockGrades.map((gn) => {
+    const isDone = gn < g;
+    const label = "ป." + gn;
+    let rows = [];
+    let year = ctx.currentYear - (g - gn);
+    let yearId = ctx.yearIdByYear[String(year)] || "";
+    if (isDone) {
+      const mine = hist.filter((r) => String(r.GradeLevel).trim() === label);
+      if (mine.length) {
+        // เรียนซ้ำชั้น -> ใช้ปีล่าสุด
+        const latest = mine.reduce((a, r) => (Number(ctx.yearById[String(r.AcademicYearID).trim()]) > Number(ctx.yearById[a]) ? String(r.AcademicYearID).trim() : a), String(mine[0].AcademicYearID).trim());
+        yearId = latest;
+        year = Number(ctx.yearById[latest]) || year;
+        const cur = (ctx.curriculum[latest] || {})[label] || {};
+        mine
+          .filter((r) => String(r.AcademicYearID).trim() === latest)
+          .forEach((r) => {
+            const subjectId = own(r.SubjectID);
+            const c = cur[subjectId] || {};
+            const fallback = ctx.subjectById[subjectId] || {};
+            const subjectName = own(r.SubjectName) || own(c.name) || own(fallback.SubjectName) || subjectId;
+            const subjectType = own(r.SubjectType) || own(c.type) || own(fallback.SubjectType);
+            if (subjectType === "กิจกรรมพัฒนาผู้เรียน") return;
+            const creditRaw = own(r.Credit) !== "" ? r.Credit : c.credit !== undefined && own(c.credit) !== "" ? c.credit : fallback.Credit;
+            const credit = Number(creditRaw) || 0;
+            const gradeStr = own(r.Grade);
+            const gradeNum = gradeStr !== "" && !isNaN(Number(gradeStr)) ? Number(gradeStr) : null;
+            rows.push({
+              subjectId: subjectId,
+              subjectName: subjectName,
+              subjectType: subjectType,
+              hours: Math.round(credit * 40),
+              grade: gradeStr,
+              gradeNum: gradeNum,
+              OrderIndex: c.orderIndex,
+            });
+          });
+        rows.sort((a, b) =>
+          pp1SubjectCompare_(
+            { SubjectType: a.subjectType, SubjectID: a.subjectId, SubjectName: a.subjectName, OrderIndex: a.OrderIndex },
+            { SubjectType: b.subjectType, SubjectID: b.subjectId, SubjectName: b.subjectName, OrderIndex: b.OrderIndex }
+          )
+        );
+      }
+    }
+    return {
+      gradeNumber: gn,
+      gradeLevel: label,
+      year: isNaN(year) ? "" : String(year),
+      academicYearId: yearId,
+      isDone: isDone,
+      missing: isDone && rows.length === 0,
+      basic: rows.filter((r) => r.subjectType === "พื้นฐาน"),
+      extra: rows.filter((r) => r.subjectType !== "พื้นฐาน"),
+    };
+  });
+
+  const done = columns.filter((c) => c.isDone);
+  const doneRows = [];
+  done.forEach((c) => c.basic.concat(c.extra).forEach((r) => doneRows.push(r)));
+  const doneBasic = [];
+  done.forEach((c) => c.basic.forEach((r) => doneBasic.push(r)));
+  const rangeLabel = done.length === 0 ? "" : done.length === 1 ? done[0].gradeLevel : done[0].gradeLevel + "-" + done[done.length - 1].gradeLevel;
+  const blockLabel = "ป." + blockGrades[0] + "-" + blockGrades[2];
+
+  const isMath = (r) => r.subjectId.charAt(0) === "ค";
+  const isSci = (r) => r.subjectId.charAt(0) === "ว";
+  const isEng = (r) => r.subjectId.charAt(0) === "อ";
+  const basicSummary = done.length
+    ? [
+        { label: "คณิตศาสตร์พื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter(isMath)) },
+        { label: "วิทยาศาสตร์และเทคโนโลยีพื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter(isSci)) },
+        { label: "ภาษาอังกฤษพื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter(isEng)) },
+        { label: "คณิตศาสตร์/วิทยาศาสตร์และเทคโนโลยีพื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter((r) => isMath(r) || isSci(r))) },
+        { label: "คณิตศาสตร์/วิทยาศาสตร์ฯ/ภาษาอังกฤษพื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter((r) => isMath(r) || isSci(r) || isEng(r))) },
+      ]
+    : [];
+  const yearAverages = done.map((c) => ({ label: "ผลการเรียนเฉลี่ย " + c.gradeLevel, ...pt01Avg_(c.basic.concat(c.extra)) }));
+  const groups = PT01_GROUPS.map((gr) => ({ label: gr.label, ...pt01Avg_(doneRows.filter((r) => pt01GroupKey_(r) === gr.key)) }));
+  const overall = { label: "ผลการเรียนเฉลี่ยตลอด 3 ปี (" + blockLabel + ")", ...pt01Avg_(doneRows) };
+
+  return {
+    student: {
+      studentId: sid,
+      fullName: own(st.PrefixName) + own(st.FirstName) + " " + own(st.LastName),
+      citizenId: own(st.CitizenID),
+      birthDate: pt01ThaiDate_(st.BirthDate),
+      fatherName: own(st.FatherName),
+      motherName: own(st.MotherName),
+    },
+    currentGradeLevel: "ป." + g,
+    statusText: "กำลังศึกษาชั้น" + pt01GradeWord_(g) + " มีความประพฤติเรียบร้อย โดยมีผลการเรียนดังนี้",
+    blockLabel: blockLabel,
+    columns: columns,
+    basicSummary: basicSummary,
+    yearAverages: yearAverages,
+    groups: groups,
+    overall: overall,
+    missingYears: columns.filter((c) => c.missing).map((c) => c.gradeLevel + " (" + c.year + ")"),
+  };
+}
+
+/**
+ * หน้า ออก ปถ.01: ห้องเรียนปีปัจจุบัน (ป.1-ป.6) + รายชื่อ + ความพร้อมข้อมูลรายคน — อ่านอย่างเดียว (ทางด่วนตอบได้)
+ */
+function handleGetPt01PageData(body) {
+  const ctx = pt01Context_();
+  const classes = getCachedSheetData("Classes", 60)
+    .filter((c) => String(c.AcademicYearID) === ctx.currentYearId && !isNaN(histGradeNumber_(c.GradeLevel)))
+    .map((c) => ({ classId: String(c.ClassID), gradeLevel: String(c.GradeLevel).trim(), roomNumber: String(c.RoomNumber), students: [] }));
+  const classById = {};
+  classes.forEach((c) => (classById[c.classId] = c));
+  getActiveEnrollments().forEach((e) => {
+    const c = classById[String(e.ClassID)];
+    if (!c) return;
+    const sid = String(e.StudentID).trim();
+    const st = ctx.studentById[sid] || {};
+    const built = buildPt01Data_(ctx, sid, c.gradeLevel);
+    const lacks = [];
+    if (!String(st.CitizenID || "").trim()) lacks.push("เลขประจำตัวประชาชน");
+    if (!String(st.BirthDate || "").trim()) lacks.push("วันเกิด");
+    if (!String(st.FatherName || "").trim()) lacks.push("ชื่อบิดา");
+    if (!String(st.MotherName || "").trim()) lacks.push("ชื่อมารดา");
+    c.students.push({
+      studentId: sid,
+      studentNumber: Number(e.StudentNumber) || 0,
+      fullName: String(st.PrefixName || "") + String(st.FirstName || "") + " " + String(st.LastName || ""),
+      missingYears: built.error ? [] : built.missingYears,
+      missingInfo: lacks,
+      overallGpa: built.error || built.overall.gpa === null ? "" : built.overall.gpa.toFixed(2),
+    });
+  });
+  classes.forEach((c) => c.students.sort((a, b) => a.studentNumber - b.studentNumber));
+  classes.sort(
+    (a, b) =>
+      histGradeNumber_(a.gradeLevel) - histGradeNumber_(b.gradeLevel) ||
+      String(a.roomNumber).localeCompare(String(b.roomNumber), "th", { numeric: true })
+  );
+  const today = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd");
+  return {
+    status: "success",
+    data: { currentYear: isNaN(ctx.currentYear) ? "" : String(ctx.currentYear), today: today, classes: classes },
+  };
+}
+
+// ข้อความ "ป้าย ตัวหนา + ค่า ตัวปกติ" ในเซลล์เดียว (เหมือนแม่แบบ)
+function pt01SetLabeled_(range, label, value) {
+  const text = label + value;
+  const rich = SpreadsheetApp.newRichTextValue()
+    .setText(text)
+    .setTextStyle(0, label.length, SpreadsheetApp.newTextStyle().setBold(true).build());
+  if (value.length > 0) rich.setTextStyle(label.length, text.length, SpreadsheetApp.newTextStyle().setBold(false).build());
+  range.setRichTextValue(rich.build());
+}
+
+/**
+ * กรอกข้อมูล 1 คนลงแผ่นที่คัดลอกจากแม่แบบ
+ * opts = { docNoText, issueDateText, registrarName, directorName, nameColPx }
+ */
+function fillPt01Sheet_(sheet, d, opts) {
+  const FIRST = 11;
+  const LAST = 27;
+  const cap = LAST - FIRST + 1;
+  const colRows = d.columns.map((c) => {
+    const out = [];
+    if (!c.isDone) return out;
+    if (c.basic.length) {
+      out.push({ head: "รายวิชาพื้นฐาน" });
+      c.basic.forEach((r) => out.push(r));
+    }
+    if (c.extra.length) {
+      out.push({ head: "รายวิชาเพิ่มเติม" });
+      c.extra.forEach((r) => out.push(r));
+    }
+    return out;
+  });
+  const need = Math.max(cap, ...colRows.map((x) => x.length));
+  const off = need - cap;
+  if (off > 0) sheet.insertRowsAfter(LAST, off);
+
+  pt01SetLabeled_(sheet.getRange("A1"), "เลขที่ ", opts.docNoText);
+  pt01SetLabeled_(sheet.getRange("A5"), "ขอรับรองว่า  ", d.student.fullName);
+  pt01SetLabeled_(sheet.getRange("E5"), "เลขประจำตัวประชาชน  ", d.student.citizenId);
+  pt01SetLabeled_(sheet.getRange("A6"), "เลขประจำตัว ", d.student.studentId);
+  pt01SetLabeled_(sheet.getRange("E6"), "เกิดวันที่  ", d.student.birthDate);
+  pt01SetLabeled_(sheet.getRange("A7"), "ชื่อ - สกุลบิดา ", d.student.fatherName);
+  pt01SetLabeled_(sheet.getRange("E7"), "ชื่อ - สกุลมารดา ", d.student.motherName);
+  pt01SetLabeled_(sheet.getRange("A8"), "มีสถานภาพทางการเรียนดังนี้ ", d.statusText);
+
+  // หัวปี แถว 10
+  sheet.getRange(10, 1, 1, 9).setValues([
+    d.columns.reduce((acc, c) => acc.concat(["ปีการศึกษา " + c.year + " ชั้น" + pt01GradeWord_(c.gradeNumber), "", ""]), []),
+  ]);
+
+  // รายวิชา
+  const values = [];
+  const weights = [];
+  const sizes = [];
+  for (let i = 0; i < need; i++) {
+    const vRow = [];
+    const wRow = [];
+    const sRow = [];
+    colRows.forEach((rows) => {
+      const r = rows[i];
+      if (!r) {
+        vRow.push("", "", "");
+        wRow.push("normal", "normal", "normal");
+        sRow.push(20, 20, 20);
+      } else if (r.head) {
+        vRow.push(r.head, "", "");
+        wRow.push("bold", "normal", "normal");
+        sRow.push(20, 20, 20);
+      } else {
+        const name = r.subjectId + " " + r.subjectName;
+        vRow.push(name, r.hours, r.grade === "" ? "" : r.gradeNum !== null ? r.gradeNum : r.grade);
+        wRow.push("normal", "normal", "normal");
+        sRow.push(fitFontSizeToColumnWidth(name, opts.nameColPx, 20), 20, 20);
+      }
+    });
+    values.push(vRow);
+    weights.push(wRow);
+    sizes.push(sRow);
+  }
+  const body = sheet.getRange(FIRST, 1, need, 9);
+  body.setValues(values).setFontWeights(weights).setFontSizes(sizes);
+
+  // ซ้ายล่าง: สรุปรายวิชาพื้นฐาน + แยกตามชั้นปี (แถว 29-37)
+  const fmt = (x) => (x === null ? "" : x);
+  const left = [];
+  if (d.basicSummary.length) {
+    left.push(["ผลการเรียนเฉลี่ยรายวิชาพื้นฐาน", "", ""]);
+    d.basicSummary.forEach((s) => left.push([s.label, s.hours || "", fmt(s.gpa)]));
+    left.push(["ผลการเรียนเฉลี่ยแยกตามชั้นปี", "", ""]);
+    d.yearAverages.forEach((s) => left.push([s.label, s.hours || "", fmt(s.gpa)]));
+  }
+  while (left.length < 9) left.push(["", "", ""]);
+  const leftRange = sheet.getRange(29 + off, 1, 9, 3);
+  leftRange.setValues(left.slice(0, 9));
+  leftRange.setFontWeights(left.slice(0, 9).map((r) => [/^ผลการเรียนเฉลี่ย(รายวิชาพื้นฐาน|แยกตามชั้นปี)$/.test(r[0]) ? "bold" : "normal", "normal", "normal"]));
+  leftRange.setFontSizes(left.slice(0, 9).map((r) => [fitFontSizeToColumnWidth(r[0], opts.nameColPx, 20), 20, 20]));
+  sheet.getRange(29 + off, 2, 9, 1).setNumberFormat("0");
+  sheet.getRange(29 + off, 3, 9, 1).setNumberFormat("0.00");
+
+  // กลุ่มสาระ + ตลอดช่วงชั้น (H29:I38)
+  const right = d.groups.map((x) => [x.hours || "", fmt(x.gpa)]);
+  right.push([d.overall.hours || "", fmt(d.overall.gpa)]);
+  sheet.getRange(29 + off, 8, 10, 2).setValues(right);
+  sheet.getRange(29 + off, 8, 10, 1).setNumberFormat("0");
+  sheet.getRange(29 + off, 9, 10, 1).setNumberFormat("0.00");
+  if (d.blockLabel !== "ป.4-6") {
+    sheet.getRange(28 + off, 8).setValue("หน่วยน้ำหนักรวม (" + d.blockLabel + ")");
+    sheet.getRange(28 + off, 9).setValue("ผลการเรียนเฉลี่ย (" + d.blockLabel + ")");
+  }
+  sheet.getRange(38 + off, 7).setValue(d.overall.label);
+
+  sheet.getRange(40 + off, 3).setValue(opts.issueDateText);
+  sheet.getRange(48 + off, 4).setValue("(" + opts.registrarName + ")");
+  sheet.getRange(48 + off, 6).setValue("(" + opts.directorName + ")");
+}
+
+function getPt01ReportsFolderId_() {
+  const props = PropertiesService.getScriptProperties();
+  const saved = props.getProperty("PT01_REPORTS_FOLDER_ID");
+  if (saved) {
+    try {
+      DriveApp.getFolderById(saved);
+      return saved;
+    } catch (err) {
+      // โฟลเดอร์เดิมถูกลบ -> สร้างใหม่
+    }
+  }
+  const folder = DriveApp.createFolder("W-Score ใบรับรองผลการเรียน ปถ.01");
+  props.setProperty("PT01_REPORTS_FOLDER_ID", folder.getId());
+  return folder.getId();
+}
+
+/**
+ * จองเลขที่ (ล็อกสั้นๆ) — mode "new" = เลขใหม่ต่อจากเลขล่าสุดของปีที่ออก, "reprint" = ใช้เลขเดิมล่าสุดของคนนั้นในปีที่ออก (ไม่มี = เลขใหม่)
+ * คืน { numbers: {studentId: docNo}, appendedRows: [แถวในชีต] } หรือ { error }
+ */
+function pt01ReserveNumbers_(entries, mode, issueYear, meta) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { error: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  try {
+    const sheet = SS.getSheetByName(PT01_LOG_SHEET);
+    if (!sheet) return { error: "ยังไม่ได้สร้างชีต " + PT01_LOG_SHEET + " (ให้ผู้ดูแลระบบรัน Pt01_1_CreateLog)" };
+    const values = sheet.getDataRange().getValues();
+    const headers = values[0].map((h) => String(h).trim());
+    const col = {};
+    PT01_LOG_HEADERS.forEach((h) => {
+      col[h] = headers.indexOf(h);
+      if (col[h] === -1) throw new Error("ชีต " + PT01_LOG_SHEET + " ไม่มีคอลัมน์ " + h);
+    });
+    let maxNo = 0;
+    const lastNoByStudent = {};
+    for (let i = 1; i < values.length; i++) {
+      const row = values[i];
+      if (String(row[col.IssueYear]).trim() !== String(issueYear)) continue;
+      const no = Number(row[col.DocNo]) || 0;
+      if (no > maxNo) maxNo = no;
+      if (String(row[col.Status]).trim() !== "ยกเลิก") {
+        const sid = String(row[col.StudentID]).trim();
+        if (!lastNoByStudent[sid] || no > lastNoByStudent[sid]) lastNoByStudent[sid] = no;
+      }
+    }
+    const numbers = {};
+    const append = [];
+    const now = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
+    entries.forEach((e) => {
+      let no = mode === "reprint" ? lastNoByStudent[e.studentId] || 0 : 0;
+      const isNew = !no;
+      if (isNew) no = ++maxNo;
+      numbers[e.studentId] = no;
+      const row = new Array(headers.length).fill("");
+      row[col.IssueID] = issueYear + "-" + no + "-" + e.studentId + (isNew ? "" : "-R" + Date.now());
+      row[col.DocNo] = no;
+      row[col.IssueYear] = String(issueYear);
+      row[col.StudentID] = e.studentId;
+      row[col.StudentName] = e.fullName;
+      row[col.ClassID] = e.classId;
+      row[col.GradeLevel] = e.gradeLevel;
+      row[col.IssueDate] = meta.issueDate;
+      row[col.RegistrarName] = meta.registrarName;
+      row[col.DirectorName] = meta.directorName;
+      row[col.Mode] = isNew ? "ออกใหม่" : "พิมพ์ซ้ำ";
+      row[col.IssuedBy] = meta.userId || "";
+      row[col.IssuedAt] = now;
+      row[col.Status] = "กำลังสร้าง";
+      append.push(row);
+    });
+    const start = sheet.getLastRow() + 1;
+    if (append.length) {
+      sheet.getRange(start, 1, append.length, headers.length).setNumberFormat("@").setValues(append.map((r) => r.map((v) => String(v))));
+    }
+    return { numbers: numbers, firstRow: start, count: append.length, statusCol: col.Status + 1, maxNo: maxNo, docNoCol: col.DocNo + 1, yearCol: col.IssueYear + 1 };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ปิดรายการจองเลข: สำเร็จ / ไม่สำเร็จ (ถ้าเลขชุดนี้ยังเป็นเลขท้ายสุดของปี -> ลบแถวทิ้ง เลขจะไม่ขาดช่วง; ไม่งั้นทำเครื่องหมาย "ยกเลิก")
+function pt01FinishReservation_(res, ok) {
+  if (!res || !res.count) return;
+  const sheet = SS.getSheetByName(PT01_LOG_SHEET);
+  if (ok) {
+    sheet.getRange(res.firstRow, res.statusCol, res.count, 1).setValue("สำเร็จ");
+    return;
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    sheet.getRange(res.firstRow, res.statusCol, res.count, 1).setValue("ยกเลิก");
+    return;
+  }
+  try {
+    if (sheet.getLastRow() === res.firstRow + res.count - 1) sheet.deleteRows(res.firstRow, res.count);
+    else sheet.getRange(res.firstRow, res.statusCol, res.count, 1).setValue("ยกเลิก");
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * ออกใบรับรอง ปถ.01 เป็น PDF (นายทะเบียน/ผู้ช่วย)
+ * body = { classId, studentIds?: [] (ไม่ส่ง = ทั้งห้อง), mode: "new"|"reprint"|"draft", issueDate: "yyyy-MM-dd", registrarName, directorName }
+ */
+function handleGeneratePt01Report(body) {
+  const classId = String(body.classId || "").trim();
+  const mode = ["new", "reprint", "draft"].indexOf(body.mode) !== -1 ? body.mode : "new";
+  const registrarName = String(body.registrarName || "").trim();
+  const directorName = String(body.directorName || "").trim();
+  if (!classId) return { status: "error", message: "กรุณาเลือกห้องเรียน" };
+  if (!registrarName || !directorName) return { status: "error", message: "กรุณากรอกชื่อนายทะเบียนและผู้อำนวยการ" };
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(body.issueDate || "").trim());
+  if (!m) return { status: "error", message: "กรุณาเลือกวันที่ออกเอกสาร" };
+  const issueDateObj = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const issueYear = issueDateObj.getFullYear() + 543;
+  const issueDateText = "ออกให้ ณ วันที่ " + issueDateObj.getDate() + " เดือน " + PT01_THAI_MONTHS[issueDateObj.getMonth()] + " พ.ศ. " + issueYear;
+
+  const ctx = pt01Context_();
+  const cls = getCachedSheetData("Classes", 60).find((c) => String(c.ClassID) === classId);
+  if (!cls || String(cls.AcademicYearID) !== ctx.currentYearId) return { status: "error", message: "ไม่พบห้องเรียนในปีการศึกษาปัจจุบัน" };
+  const gradeLevel = String(cls.GradeLevel).trim();
+  const wanted = Array.isArray(body.studentIds) && body.studentIds.length ? new Set(body.studentIds.map((x) => String(x).trim())) : null;
+  const enrolls = getActiveEnrollments()
+    .filter((e) => String(e.ClassID) === classId && (!wanted || wanted.has(String(e.StudentID).trim())))
+    .sort((a, b) => (Number(a.StudentNumber) || 0) - (Number(b.StudentNumber) || 0));
+  if (enrolls.length === 0) return { status: "error", message: "ไม่พบนักเรียนที่เลือก" };
+  if (enrolls.length > 60) return { status: "error", message: "ออกได้ครั้งละไม่เกิน 60 คน" };
+
+  const entries = [];
+  const errors = [];
+  enrolls.forEach((e) => {
+    const d = buildPt01Data_(ctx, e.StudentID, gradeLevel);
+    if (d.error) errors.push(String(e.StudentID) + ": " + d.error);
+    else entries.push({ studentId: d.student.studentId, fullName: d.student.fullName, classId: classId, gradeLevel: gradeLevel, data: d });
+  });
+  if (errors.length) return { status: "error", message: "ออกเอกสารไม่ได้: " + errors.slice(0, 5).join("; ") };
+
+  let res = null;
+  if (mode !== "draft") {
+    res = pt01ReserveNumbers_(entries, mode, issueYear, {
+      issueDate: body.issueDate,
+      registrarName: registrarName,
+      directorName: directorName,
+      userId: body.userId,
+    });
+    if (res.error) return { status: "error", message: res.error };
+  }
+
+  const roomLabel = "ป." + String(gradeLevel).replace(/[^0-9]/g, "") + "-" + cls.RoomNumber;
+  const fileName =
+    "ปถ01_" + (entries.length === 1 ? entries[0].studentId + "_" + entries[0].fullName.replace(/\s+/g, "") : "รวมห้อง_" + roomLabel) + "_" + issueYear + (mode === "draft" ? "_ร่าง" : "");
+  const folder = DriveApp.getFolderById(getPt01ReportsFolderId_());
+  let copyFile = null;
+  let ok = false;
+  try {
+    let t = Date.now();
+    copyFile = DriveApp.getFileById(PT01_TEMPLATE_FILE_ID).makeCopy(fileName, folder);
+    const ss = SpreadsheetApp.openById(copyFile.getId());
+    const tpl = ss.getSheets()[0];
+    const tplName = tpl.getName();
+    const nameColPx = tpl.getColumnWidth(1);
+    const sheets = entries.map((en, i) => (i === 0 ? tpl : tpl.copyTo(ss).setName(tplName + "_" + (i + 1))));
+    perfMark("pt01.copySheets", t);
+    t = Date.now();
+    sheets.forEach((sh, i) => {
+      const en = entries[i];
+      const no = res ? res.numbers[en.studentId] : "";
+      fillPt01Sheet_(sh, en.data, {
+        docNoText: (no ? no : "        ") + "/" + issueYear,
+        issueDateText: issueDateText,
+        registrarName: registrarName,
+        directorName: directorName,
+        nameColPx: nameColPx,
+      });
+    });
+    SpreadsheetApp.flush();
+    perfMark("pt01.fill", t);
+    t = Date.now();
+    const url =
+      "https://docs.google.com/spreadsheets/d/" +
+      copyFile.getId() +
+      "/export?format=pdf&size=A4&portrait=true&scale=4&top_margin=0.3&bottom_margin=0.3&left_margin=0.3&right_margin=0.3&horizontal_alignment=CENTER&vertical_alignment=TOP&sheetnames=false&printtitle=false&pagenumbers=false&gridlines=false&fzr=false";
+    const resp = UrlFetchApp.fetch(url, { headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    perfMark("pt01.export", t);
+    if (resp.getResponseCode() !== 200) return { status: "error", message: "ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองใหม่อีกครั้ง (ยังไม่ได้ใช้เลขที่)" };
+    const blob = resp.getBlob().setName(fileName + ".pdf");
+    const pdfFile = folder.createFile(blob);
+    ok = true;
+    const nums = res ? entries.map((en) => res.numbers[en.studentId]) : [];
+    return {
+      status: "success",
+      data: {
+        fileName: fileName + ".pdf",
+        driveUrl: pdfFile.getUrl(),
+        base64: Utilities.base64Encode(blob.getBytes()),
+        studentCount: entries.length,
+        issueYear: issueYear,
+        firstNo: nums.length ? Math.min.apply(null, nums) : "",
+        lastNo: nums.length ? Math.max.apply(null, nums) : "",
+        missingYears: entries.filter((en) => en.data.missingYears.length).map((en) => en.studentId + " " + en.data.missingYears.join(", ")),
+      },
+    };
+  } finally {
+    if (res) pt01FinishReservation_(res, ok);
+    if (copyFile) copyFile.setTrashed(true);
+  }
 }
