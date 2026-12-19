@@ -146,3 +146,113 @@ function Curriculum_3_PushSupabase(quiet) {
   if (quiet !== true) Logger.log(msg);
   return msg;
 }
+
+// =====================================================================
+// ขั้นที่ 2.1 (19 ธ.ค. 2569): "แต่ละปีเก็บค่าของตัวเองครบทุกช่อง"
+//   - เพิ่มหัวคอลัมน์ EvaluationType, SubjectSubGroup ต่อท้ายชีต (ถ้ายังไม่มี)
+//   - เติมค่าจาก Subjects ให้แถวที่ยังว่าง (SubjectName ว่าง) — แถวที่มีค่าแล้วไม่แตะ
+//   ไม่แก้ชีต Subjects และไม่ลบแถวใด
+//   Curriculum_4_FillPreview   ดูว่าจะเติมกี่แถว (อ่านอย่างเดียว)
+//   Curriculum_5_Fill          เติมจริง + ตรวจอ่านกลับ + ส่งไป Supabase
+// =====================================================================
+const CURRICULUM_EXTRA_HEADERS = ["EvaluationType", "SubjectSubGroup"];
+const CURRICULUM_FILL_FIELDS = ["SubjectName", "SubjectType", "SubjectGroup", "Credit", "Hours", "GradeLevel", "EvaluationType", "SubjectSubGroup"];
+
+function Curriculum_planFill_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(CURRICULUM_SHEET);
+  if (!sheet) throw new Error("ไม่พบชีต " + CURRICULUM_SHEET + " (ต้องรัน Curriculum_2_Create ก่อน)");
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map((h) => String(h).trim());
+  const missingHeaders = CURRICULUM_EXTRA_HEADERS.filter((h) => headers.indexOf(h) === -1);
+  const fullHeaders = headers.concat(missingHeaders);
+
+  const sVals = ss.getSheetByName("Subjects").getDataRange().getValues();
+  const sh = sVals[0].map((h) => String(h).trim());
+  const subjectById = {};
+  sVals.slice(1).forEach((r) => {
+    const id = String(r[sh.indexOf("SubjectID")]).trim();
+    if (id) subjectById[id] = r;
+  });
+
+  const col = (name) => fullHeaders.indexOf(name);
+  const fills = []; // { rowIndex, values: {field: value} }
+  const notFound = [];
+  let alreadyFull = 0;
+  values.slice(1).forEach((r, i) => {
+    if (!r.some((c) => c !== "" && c !== null)) return;
+    const sid = String(r[col("SubjectID")]).trim();
+    const name = String(r[col("SubjectName")] === undefined ? "" : r[col("SubjectName")]).trim();
+    if (name !== "") { alreadyFull++; return; }
+    const s = subjectById[sid];
+    if (!s) { notFound.push(String(r[col("CurriculumID")])); return; }
+    const v = {};
+    CURRICULUM_FILL_FIELDS.forEach((f) => { v[f] = s[sh.indexOf(f)]; });
+    fills.push({ rowIndex: i + 2, values: v });
+  });
+  return { sheet: sheet, headers: headers, missingHeaders: missingHeaders, fullHeaders: fullHeaders, fills: fills, notFound: notFound, alreadyFull: alreadyFull, dataRows: values.length - 1 };
+}
+
+function Curriculum_4_FillPreview() {
+  const p = Curriculum_planFill_();
+  const log = [];
+  log.push("แถวในชีต " + CURRICULUM_SHEET + ": " + p.dataRows);
+  log.push("หัวคอลัมน์ที่จะเพิ่มต่อท้าย: " + (p.missingHeaders.length ? p.missingHeaders.join(", ") : "ไม่มี (มีครบแล้ว)"));
+  log.push("จะเติมค่า " + p.fills.length + " แถว / มีค่าอยู่แล้ว (ไม่แตะ) " + p.alreadyFull + " แถว");
+  log.push(p.notFound.length ? "ไม่พบรหัสวิชาใน Subjects (ขั้นเติมจะหยุด): " + p.notFound.join(", ") : "พบรหัสวิชาใน Subjects ครบทุกแถว");
+  if (p.fills.length) {
+    const f = p.fills[0];
+    log.push("ตัวอย่างแถว " + f.rowIndex + ": " + CURRICULUM_FILL_FIELDS.map((k) => k + "=" + f.values[k]).join(" | "));
+  }
+  Logger.log(log.join("\n"));
+  return log;
+}
+
+function Curriculum_5_Fill() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("ระบบกำลังบันทึกข้อมูลอื่นอยู่ กรุณาลองใหม่อีกครั้ง");
+  const log = [];
+  try {
+    const p = Curriculum_planFill_();
+    if (p.notFound.length) throw new Error("ไม่พบรหัสวิชาใน Subjects — หยุด ไม่เติม: " + p.notFound.join(", "));
+    const sheet = p.sheet;
+    if (p.missingHeaders.length) {
+      sheet.getRange(1, p.headers.length + 1, 1, p.missingHeaders.length).setValues([p.missingHeaders]).setFontWeight("bold");
+    }
+    const lastRow = sheet.getLastRow();
+    if (p.fills.length) {
+      // อ่านทั้งตารางตามหัวคอลัมน์ใหม่ แล้วเขียนเฉพาะคอลัมน์ที่เติม (ทีละคอลัมน์ทั้งช่วง แถวที่มีค่าแล้วเขียนค่าเดิมกลับ)
+      const width = p.fullHeaders.length;
+      const data = sheet.getRange(2, 1, lastRow - 1, width).getValues();
+      p.fills.forEach((f) => {
+        CURRICULUM_FILL_FIELDS.forEach((k) => { data[f.rowIndex - 2][p.fullHeaders.indexOf(k)] = f.values[k]; });
+      });
+      CURRICULUM_FILL_FIELDS.forEach((k) => {
+        const c = p.fullHeaders.indexOf(k);
+        sheet.getRange(2, c + 1, lastRow - 1, 1).setValues(data.map((r) => [r[c]]));
+      });
+      SpreadsheetApp.flush();
+
+      // ตรวจอ่านกลับ
+      const back = sheet.getRange(2, 1, lastRow - 1, width).getValues();
+      let bad = 0;
+      p.fills.forEach((f) => {
+        CURRICULUM_FILL_FIELDS.forEach((k) => {
+          if (String(back[f.rowIndex - 2][p.fullHeaders.indexOf(k)]) !== String(f.values[k])) bad++;
+        });
+      });
+      if (bad) throw new Error("ตรวจอ่านกลับไม่ตรง " + bad + " ช่อง — ให้แจ้ง Claude ก่อนทำอะไรต่อ");
+    }
+    log.push("เพิ่มหัวคอลัมน์: " + (p.missingHeaders.length ? p.missingHeaders.join(", ") : "ไม่มี"));
+    log.push("เติมค่า " + p.fills.length + " แถว — ตรวจอ่านกลับตรงกันทุกช่อง (แถวที่มีค่าอยู่แล้ว " + p.alreadyFull + " แถว ไม่แตะ)");
+  } finally {
+    lock.releaseLock();
+  }
+  try {
+    log.push(Curriculum_3_PushSupabase(true));
+  } catch (e) {
+    log.push("ส่งไป Supabase ไม่สำเร็จ (ข้อมูลในชีตปลอดภัย): " + e.message + " — ให้รัน Curriculum_3_PushSupabase อีกครั้ง");
+  }
+  Logger.log(log.join("\n"));
+  return log;
+}
