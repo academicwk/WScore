@@ -132,6 +132,14 @@ const MENU_CONFIG = [
     href: "activity-results-manage.html",
   },
   {
+    // ผลการเรียนย้อนหลัง (19 ธ.ค. 2569)
+    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    group: "บันทึกผลการประเมิน",
+    icon: "fa-clock-rotate-left",
+    label: "ผลการเรียนย้อนหลัง",
+    href: "historical-results-manage.html",
+  },
+  {
     // ยังไม่ได้สร้างหน้านี้ (จะทำในอนาคต) — 27 ก.ย. 2569
     roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
     group: "บันทึกผลการประเมิน",
