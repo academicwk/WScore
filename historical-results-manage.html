@@ -41,6 +41,10 @@
             <label for="yearSelect" class="block text-xs text-gray-500 mb-1">ผลการเรียนของปี</label>
             <select id="yearSelect" class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
           </div>
+          <button id="pasteByIdBtn" type="button" disabled
+                  class="flex items-center gap-2 bg-white border border-wprimary text-wprimary hover:bg-wprimary-light text-sm font-medium px-4 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <i class="fa-solid fa-id-card"></i>วางจาก Excel (จับคู่เลขประจำตัว)
+          </button>
           <button id="saveBtn" type="button" disabled
                   class="flex items-center gap-2 bg-wprimary hover:bg-wprimary-dark text-white text-sm font-medium px-4 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed">
             <i class="fa-solid fa-floppy-disk"></i>บันทึกทั้งระดับชั้น
@@ -51,6 +55,7 @@
       <div class="bg-wprimary-light/40 border border-wprimary/20 rounded-lg p-3 text-xs text-gray-600 space-y-1 mb-4">
         <p><i class="fa-solid fa-circle-info text-wprimary mr-1"></i>คัดลอกเกรดจาก Excel แล้วคลิกช่องแรกที่ต้องการ กด Ctrl+V วางได้ทั้งตาราง หรือพิมพ์ทีละช่อง (Enter = ลงช่องถัดไป)</p>
         <p>ค่าที่ใช้ได้: 0, 1, 1.5, 2, 2.5, 3, 3.5, 4 &nbsp;|&nbsp; กิจกรรมพัฒนาผู้เรียน: ผ, มผ &nbsp;|&nbsp; ช่องว่าง = ไม่มีผล (ถ้าเคยบันทึกไว้จะถูกลบ)</p>
+        <p>ข้อมูลจากระบบอื่นที่ไม่ได้เรียงตามห้อง/เลขที่ปัจจุบัน: กด "วางจาก Excel (จับคู่เลขประจำตัว)" — คัดลอกตารางที่มีคอลัมน์เลขประจำตัวนักเรียน และหัวคอลัมน์เป็นรหัสวิชา</p>
         <p>เอาติ๊ก "บันทึก" ออก = ไม่แตะข้อมูลของนักเรียนคนนั้นเลย (เช่น ย้ายมาจากโรงเรียนอื่น ให้บันทึกรายคนภายหลัง)</p>
       </div>
 

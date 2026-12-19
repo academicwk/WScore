@@ -8,6 +8,7 @@ const HIST_NUMERIC = ["0", "1", "1.5", "2", "2.5", "3", "3.5", "4"];
 
 let histData = null; // ข้อมูลจาก getHistoricalEntryPageData
 let histDirty = false;
+let pastedRows = new Set(); // แถวที่ได้ข้อมูลจากการ "วางจับคู่เลขประจำตัว" (สะสมหลายรอบ เช่น วางทีละห้อง)
 
 document.addEventListener("DOMContentLoaded", function () {
   loadHistorical({});
@@ -27,6 +28,7 @@ document.addEventListener("DOMContentLoaded", function () {
     loadHistorical({ currentGradeLevel: histData ? histData.currentGradeLevel : "", academicYearId: this.value });
   });
   document.getElementById("saveBtn").addEventListener("click", saveHistorical);
+  document.getElementById("pasteByIdBtn").addEventListener("click", openPasteById);
 
   window.addEventListener("beforeunload", function (e) {
     if (histDirty) {
@@ -63,6 +65,7 @@ async function loadHistorical(params) {
     }
     histData = result.data;
     histDirty = false;
+    pastedRows = new Set();
     renderSelectors();
     renderGrid();
   } catch (err) {
@@ -158,6 +161,7 @@ function renderGrid() {
         <td class="px-2 py-1 sticky left-14 bg-white z-10 whitespace-nowrap">
           <span class="text-gray-400 text-xs">${escapeHtml(st.classLabel)} เลขที่ ${escapeHtml(st.studentNumber)}</span>
           <span class="text-gray-700 ml-1">${escapeHtml(st.fullName)}</span>
+          <span class="text-gray-400 text-[10px] ml-1">(${escapeHtml(st.studentId)})</span>
           ${notes.length ? `<div class="text-[10px] text-amber-600">${notes.join(" · ")}</div>` : ""}
         </td>
         ${d.subjects
@@ -321,6 +325,140 @@ function updateStatus() {
     ${bad ? `<span class="text-red-600 font-medium"><i class="fa-solid fa-triangle-exclamation mr-1"></i>ค่าไม่ถูกต้อง ${bad} ช่อง</span>` : ""}
     ${histDirty ? '<span class="text-amber-600"><i class="fa-solid fa-pen mr-1"></i>ยังไม่ได้บันทึก</span>' : ""}`;
   document.getElementById("saveBtn").disabled = bad > 0 || checkedCount === 0;
+  document.getElementById("pasteByIdBtn").disabled = !(histData && histData.subjects.length && histData.students.length);
+}
+
+// ===== วางจาก Excel แบบจับคู่ด้วยเลขประจำตัวนักเรียน (ข้อมูลจากระบบอื่นที่ลำดับไม่ตรงห้อง/เลขที่ปัจจุบัน) =====
+function normalizeId(v) {
+  const s = String(v === null || v === undefined ? "" : v).trim().replace(/\s+/g, "");
+  return /^\d+$/.test(s) ? String(Number(s)) : s; // 016864 = 16864
+}
+
+async function openPasteById() {
+  const { value: text } = await Swal.fire({
+    title: "วางจาก Excel (จับคู่เลขประจำตัว)",
+    html:
+      '<p class="text-sm text-left text-gray-600 mb-2">คัดลอกตารางจาก Excel ทั้งช่วง <b>รวมแถวหัวตาราง</b> แล้ววางในช่องด้านล่าง</p>' +
+      '<ul class="text-xs text-left text-gray-500 list-disc ml-5 mb-2">' +
+      "<li>ต้องมีคอลัมน์เลขประจำตัวนักเรียน (หัวคอลัมน์มีคำว่า เลขประจำตัว / รหัสนักเรียน / ID หรือเป็นคอลัมน์แรก)</li>" +
+      "<li>หัวคอลัมน์เกรดเป็นรหัสวิชา เช่น ท15101 (คอลัมน์อื่น เช่น ชื่อ จะถูกข้าม)</li>" +
+      "<li>ไม่มีแถวหัวตาราง: คอลัมน์แรก = เลขประจำตัว, ถัดไปเรียงตามวิชาในตารางนี้</li></ul>" +
+      '<textarea id="pasteArea" class="swal2-textarea" style="height:180px;font-size:12px" placeholder="วางข้อมูลที่นี่ (Ctrl+V)"></textarea>',
+    showCancelButton: true,
+    confirmButtonText: "ตรวจและเติมลงตาราง",
+    cancelButtonText: "ยกเลิก",
+    confirmButtonColor: "#268244",
+    width: 640,
+    preConfirm: () => {
+      const v = document.getElementById("pasteArea").value;
+      if (!v.trim()) {
+        Swal.showValidationMessage("กรุณาวางข้อมูล");
+        return false;
+      }
+      return v;
+    },
+  });
+  if (!text) return;
+  applyPasteById(text);
+}
+
+function applyPasteById(text) {
+  const d = histData;
+  const rows = text.replace(/\r/g, "").split("\n").filter((l) => l.trim() !== "").map((l) => l.split("\t"));
+  if (rows.length === 0) return;
+
+  const subjectIndex = {};
+  d.subjects.forEach((s, c) => (subjectIndex[String(s.subjectId).trim()] = c));
+  const head = rows[0].map((h) => String(h).trim());
+  const headerSubjectCols = head.map((h) => (subjectIndex[h] !== undefined ? subjectIndex[h] : -1));
+  const hasHeader = headerSubjectCols.some((c) => c !== -1);
+
+  let idCol = 0;
+  let colMap; // คอลัมน์ในข้อมูล -> index วิชาในตาราง (-1 = ข้าม)
+  let unknownHeaders = [];
+  let dataRows;
+  if (hasHeader) {
+    const idx = head.findIndex((h) => /เลขประจำตัว|รหัสนักเรียน|รหัสประจำตัว|^id$|studentid/i.test(h));
+    idCol = idx !== -1 ? idx : 0;
+    colMap = headerSubjectCols.map((c, k) => (k === idCol ? -1 : c));
+    unknownHeaders = head.filter((h, k) => k !== idCol && headerSubjectCols[k] === -1 && /\d{3,}/.test(h));
+    dataRows = rows.slice(1);
+  } else {
+    colMap = rows[0].map((v, k) => (k === 0 ? -1 : k - 1 < d.subjects.length ? k - 1 : -1));
+    dataRows = rows;
+  }
+  const coveredSubjects = new Set(colMap.filter((c) => c !== -1));
+  const missingSubjects = d.subjects.filter((s, c) => !coveredSubjects.has(c)).map((s) => s.subjectId);
+
+  const rowByStudent = {};
+  d.students.forEach((st, r) => (rowByStudent[normalizeId(st.studentId)] = r));
+
+  const matched = new Set();
+  const notFound = [];
+  const duplicated = [];
+  let filled = 0;
+  dataRows.forEach((cols) => {
+    const sid = normalizeId(cols[idCol]);
+    if (!sid) return;
+    const r = rowByStudent[sid];
+    if (r === undefined) {
+      notFound.push(String(cols[idCol]).trim());
+      return;
+    }
+    if (matched.has(r)) duplicated.push(String(cols[idCol]).trim());
+    matched.add(r);
+    pastedRows.add(r);
+    const cb = document.querySelector(`.row-check[data-row="${r}"]`);
+    if (cb && !cb.checked) {
+      cb.checked = true;
+      setRowEnabled(r, true);
+    }
+    cols.forEach((v, k) => {
+      const c = colMap[k];
+      if (c === -1 || c === undefined) return;
+      const cell = cellAt(r, c);
+      if (!cell) return;
+      cell.value = String(v).trim();
+      validateCell(cell);
+      filled++;
+    });
+  });
+
+  // นักเรียนในชั้นที่ไม่มีในข้อมูลที่วาง (ทุกรอบรวมกัน) -> เอาติ๊กออก (ข้อมูลเดิมของคนนั้นจะไม่ถูกแตะ)
+  let unticked = 0;
+  d.students.forEach((st, r) => {
+    if (pastedRows.has(r)) return;
+    const cb = document.querySelector(`.row-check[data-row="${r}"]`);
+    if (cb && cb.checked) {
+      cb.checked = false;
+      setRowEnabled(r, false);
+      unticked++;
+    }
+  });
+
+  histDirty = true;
+  updateStatus();
+
+  const lines = [];
+  lines.push(`<li>จับคู่ได้ <b>${matched.size}</b> คน เติม ${filled} ช่อง</li>`);
+  if (!hasHeader) lines.push('<li class="text-amber-600">ไม่พบแถวหัวตารางที่เป็นรหัสวิชา — ใช้ลำดับคอลัมน์ตามตารางนี้ กรุณาตรวจให้ตรงวิชา</li>');
+  const notPasted = d.students.length - pastedRows.size;
+  if (notPasted > 0) lines.push(`<li>นักเรียนในชั้นที่ยังไม่มีในข้อมูลที่วาง ${notPasted} คน — ไม่ติ๊กไว้ (ข้อมูลเดิมไม่ถูกแตะ) วางเพิ่มทีละชุดได้ เช่น ทีละห้อง</li>`);
+  if (notFound.length)
+    lines.push(`<li class="text-amber-600">เลขประจำตัวที่ไม่พบในชั้นนี้ ${notFound.length} รายการ: ${escapeHtml(notFound.slice(0, 15).join(", "))}${notFound.length > 15 ? " ..." : ""}</li>`);
+  if (duplicated.length) lines.push(`<li class="text-red-600">เลขประจำตัวซ้ำในข้อมูล: ${escapeHtml(duplicated.join(", "))} (ใช้แถวหลังสุด)</li>`);
+  if (unknownHeaders.length) lines.push(`<li class="text-amber-600">รหัสวิชาที่ไม่อยู่ในหลักสูตรปีนี้ (ข้าม): ${escapeHtml(unknownHeaders.join(", "))}</li>`);
+  if (missingSubjects.length && hasHeader) lines.push(`<li>วิชาในหลักสูตรที่ไม่มีในข้อมูล (คงค่าเดิม): ${escapeHtml(missingSubjects.join(", "))}</li>`);
+  const bad = document.querySelectorAll('.grade-cell[data-bad="1"]').length;
+  if (bad) lines.push(`<li class="text-red-600">ค่าไม่ถูกต้อง ${bad} ช่อง (สีแดง) — แก้ก่อนบันทึก</li>`);
+
+  Swal.fire({
+    icon: notFound.length || bad || duplicated.length ? "warning" : "success",
+    title: "เติมข้อมูลลงตารางแล้ว (ยังไม่ได้บันทึก)",
+    html: `<ul class="text-sm text-left list-disc ml-5 space-y-1">${lines.join("")}</ul><p class="text-xs text-gray-500 mt-3">ตรวจในตาราง แล้วกด "บันทึกทั้งระดับชั้น"</p>`,
+    confirmButtonColor: "#268244",
+    width: 640,
+  });
 }
 
 async function saveHistorical() {
