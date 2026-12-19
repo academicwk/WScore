@@ -26,6 +26,7 @@ const DEFAULT_TABLES = {
   "getActivityResultMatrix|": ["ActivityResults"],
   "getDirectorReportData|": ["FinalResults", "TeachingAssignments", "SemesterSubmissions"],
   "getRegistrarTeacherProgressOverview|": ["GradingPeriods", "Users", "TeachingAssignments", "GradeComponents", "GradeSubComponents", "SemesterSubmissions"],
+  "getCurriculumPageData|": ["CurriculumYears"], // หลักสูตรรายปี (19 ธ.ค. 2569)
 };
 
 function cfg() {

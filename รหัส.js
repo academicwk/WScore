@@ -45,6 +45,11 @@ const ACTION_ROLES = {
   addSubjectsBulk: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   updateSubject: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   deleteSubject: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  getCurriculumPageData: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  saveCurriculumSubject: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  removeCurriculumSubject: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  copyCurriculum: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  addCurriculumSubjectsBulk: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   getStudents: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   addStudent: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   updateStudent: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
@@ -304,6 +309,21 @@ function doPost(e) {
         break;
       case "deleteSubject":
         result = handleDeleteSubject(body);
+        break;
+      case "getCurriculumPageData":
+        result = handleGetCurriculumPageData(body);
+        break;
+      case "saveCurriculumSubject":
+        result = handleSaveCurriculumSubject(body);
+        break;
+      case "removeCurriculumSubject":
+        result = handleRemoveCurriculumSubject(body);
+        break;
+      case "copyCurriculum":
+        result = handleCopyCurriculum(body);
+        break;
+      case "addCurriculumSubjectsBulk":
+        result = handleAddCurriculumSubjectsBulk(body);
         break;
       case "getStudents":
         result = handleGetStudents();
@@ -1958,6 +1978,374 @@ function handleDeleteSubject(body) {
   CacheService.getScriptCache().remove("subjects");
   return { status: "success", message: "ลบรายวิชาเรียบร้อยแล้ว" };
   }
+
+// =====================================================================
+// หลักสูตรรายปี (CurriculumYears) — ขั้น 2.2 (19 ธ.ค. 2569) ดู claude/curriculum-years-plan.md
+// - แต่ละปีเก็บค่าของตัวเองครบทุกช่อง (แถวที่ SubjectName ว่าง = ใช้ค่าจาก Subjects แทน กันพลาด)
+// - ปีปัจจุบัน: เพิ่ม/แก้/ลบ ผ่านฟังก์ชันรายวิชาเดิม (ชีต Subjects) แล้วแก้หลักสูตรปีนั้นให้ตรงกัน
+// - ปีอื่น: แก้เฉพาะชีต CurriculumYears (ไม่แตะ Subjects -> วิชาเก่าไม่ไปโผล่ในหน้าของครูปีปัจจุบัน)
+// =====================================================================
+const CURRICULUM_FIELDS = ["SubjectName", "SubjectType", "EvaluationType", "SubjectGroup", "SubjectSubGroup", "Credit", "Hours", "GradeLevel"];
+const CURRICULUM_SUBJECT_TYPES = ["พื้นฐาน", "เพิ่มเติม", "กิจกรรมพัฒนาผู้เรียน"];
+const CURRICULUM_GRADE_LEVELS = ["อนุบาล 1", "อนุบาล 2", "อนุบาล 3", "ป.1", "ป.2", "ป.3", "ป.4", "ป.5", "ป.6"];
+
+function curriculumYearInfo_(academicYearId) {
+  const years = getSheetData("AcademicYears");
+  const id = String(academicYearId || "").trim();
+  const year = years.find((y) => String(y.AcademicYearID).trim() === id);
+  const current =
+    years.find((y) => y.IsCurrent === true || String(y.IsCurrent).toUpperCase() === "TRUE") ||
+    years.slice().sort((a, b) => String(b.Year).localeCompare(String(a.Year)))[0] ||
+    null;
+  return {
+    years: years,
+    year: year || null,
+    currentYearId: current ? String(current.AcademicYearID) : "",
+    isCurrent: !!(year && current && String(current.AcademicYearID) === id),
+  };
+}
+
+// แถวหลักสูตรของปีหนึ่ง (เรียงตามลำดับในชีต) — ค่าที่ว่าง (แถวรุ่นแรก) ใช้ค่าจาก Subjects
+function getCurriculumRowsForYear_(academicYearId) {
+  const id = String(academicYearId).trim();
+  const subjectById = {};
+  getSheetData("Subjects").forEach((s) => (subjectById[String(s.SubjectID).trim()] = s));
+  return getSheetData("CurriculumYears")
+    .filter((r) => String(r.AcademicYearID).trim() === id)
+    .map((r) => {
+      const sid = String(r.SubjectID).trim();
+      const useOwn = String(r.SubjectName === undefined || r.SubjectName === null ? "" : r.SubjectName).trim() !== "";
+      const src = useOwn ? r : subjectById[sid] || r;
+      const out = { CurriculumID: r.CurriculumID, SubjectID: r.SubjectID, OrderIndex: r.OrderIndex };
+      CURRICULUM_FIELDS.forEach((f) => (out[f] = src[f] === undefined || src[f] === null ? "" : src[f]));
+      return out;
+    });
+}
+
+function handleGetCurriculumPageData(body) {
+  const info = curriculumYearInfo_((body && body.academicYearId) || "");
+  const academicYearId = info.year ? String(info.year.AcademicYearID) : info.currentYearId;
+  const yearInfo = info.year ? info : curriculumYearInfo_(academicYearId);
+  const academicYears = info.years
+    .map((y) => ({ AcademicYearID: y.AcademicYearID, Year: y.Year, IsCurrent: y.IsCurrent }))
+    .sort((a, b) => String(b.Year).localeCompare(String(a.Year)));
+
+  const rows = academicYearId ? getCurriculumRowsForYear_(academicYearId) : [];
+  const countByYear = {};
+  getSheetData("CurriculumYears").forEach((r) => {
+    const k = String(r.AcademicYearID).trim();
+    countByYear[k] = (countByYear[k] || 0) + 1;
+  });
+
+  return {
+    status: "success",
+    data: {
+      academicYears: academicYears,
+      currentYearId: info.currentYearId,
+      academicYearId: academicYearId,
+      isCurrent: yearInfo.isCurrent,
+      subjects: rows,
+      countByYear: countByYear,
+    },
+  };
+}
+
+// แปลงข้อมูลฟอร์ม -> ค่าของช่องหลักสูตร (ตรวจความถูกต้อง)
+function curriculumValuesFromBody_(body) {
+  const subjectType = String(body.subjectType || "").trim();
+  const gradeLevel = String(body.gradeLevel || "").trim();
+  const credit = Number(body.credit);
+  const v = {
+    SubjectName: String(body.subjectName || "").trim(),
+    SubjectType: subjectType,
+    EvaluationType: subjectType === "กิจกรรมพัฒนาผู้เรียน" ? "ผ่าน-ไม่ผ่าน (ผ/มผ)" : "ระดับคะแนน (0-4)",
+    SubjectGroup: String(body.subjectGroup || "").trim(),
+    SubjectSubGroup: String(body.subjectSubGroup || "").trim(),
+    Credit: isNaN(credit) ? 0 : credit,
+    Hours: body.hours !== undefined && body.hours !== "" && !isNaN(Number(body.hours)) ? Number(body.hours) : (isNaN(credit) ? 0 : credit * 40),
+    GradeLevel: gradeLevel,
+  };
+  if (!String(body.subjectId || "").trim() || !v.SubjectName || !subjectType || !gradeLevel) return { error: "กรุณากรอกข้อมูลให้ครบถ้วน" };
+  if (CURRICULUM_SUBJECT_TYPES.indexOf(subjectType) === -1) return { error: "ประเภทวิชาไม่ถูกต้อง" };
+  if (CURRICULUM_GRADE_LEVELS.indexOf(gradeLevel) === -1) return { error: "ระดับชั้นไม่ถูกต้อง" };
+  if (isNaN(credit) || credit < 0) return { error: "หน่วยกิตไม่ถูกต้อง" };
+  return { values: v };
+}
+
+// เขียนแถวหลักสูตร (เพิ่มใหม่ หรือแทนที่แถวเดิมของปี+วิชาเดียวกัน) — เรียกภายใน lock เท่านั้น
+function curriculumWriteRows_(academicYearIdRaw, items, userId) {
+  const sheet = SS.getSheetByName("CurriculumYears");
+  if (!sheet) throw new Error("ไม่พบ Sheet ชื่อ: CurriculumYears");
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map((h) => String(h).trim());
+  const col = (n) => headers.indexOf(n);
+  ["CurriculumID", "AcademicYearID", "SubjectID", "OrderIndex", "UpdatedBy", "UpdatedAt"].concat(CURRICULUM_FIELDS).forEach((n) => {
+    if (col(n) === -1) throw new Error("ชีต CurriculumYears ไม่มีคอลัมน์ " + n);
+  });
+  const yearKey = String(academicYearIdRaw).trim();
+  const rowById = {};
+  let maxOrderByLevel = {};
+  for (let i = 1; i < values.length; i++) {
+    const cid = String(values[i][col("CurriculumID")]).trim();
+    if (cid) rowById[cid] = i + 1;
+    if (String(values[i][col("AcademicYearID")]).trim() === yearKey) {
+      const lv = String(values[i][col("GradeLevel")]).trim();
+      const o = Number(values[i][col("OrderIndex")]) || 0;
+      if (!maxOrderByLevel[lv] || o > maxOrderByLevel[lv]) maxOrderByLevel[lv] = o;
+    }
+  }
+  const now = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
+  const appendRows = [];
+  const seen = {};
+  items.forEach((it) => {
+    const sid = String(it.subjectId).trim();
+    const cid = yearKey + "-" + sid;
+    if (seen[cid]) return; // กันซ้ำภายในชุดเดียวกัน
+    seen[cid] = true;
+    const existingRow = rowById[cid];
+    const row = existingRow ? values[existingRow - 1].slice() : new Array(headers.length).fill("");
+    row[col("CurriculumID")] = cid;
+    row[col("AcademicYearID")] = it.yearValue !== undefined ? it.yearValue : academicYearIdRaw;
+    row[col("SubjectID")] = sid;
+    CURRICULUM_FIELDS.forEach((f) => (row[col(f)] = it.values[f]));
+    if (!existingRow || it.orderIndex !== undefined) {
+      if (it.orderIndex !== undefined) {
+        row[col("OrderIndex")] = it.orderIndex;
+      } else {
+        const lv = String(it.values.GradeLevel);
+        maxOrderByLevel[lv] = (maxOrderByLevel[lv] || 0) + 1;
+        row[col("OrderIndex")] = maxOrderByLevel[lv];
+      }
+    }
+    row[col("UpdatedBy")] = userId || "";
+    row[col("UpdatedAt")] = now;
+    if (existingRow) {
+      sheet.getRange(existingRow, 1, 1, headers.length).setValues([row]);
+    } else {
+      appendRows.push(row);
+    }
+  });
+  if (appendRows.length) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, appendRows.length, headers.length).setValues(appendRows);
+  }
+  invalidateSheetCache("CurriculumYears");
+}
+
+function curriculumDeleteRow_(academicYearId, subjectId) {
+  const sheet = SS.getSheetByName("CurriculumYears");
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map((h) => String(h).trim());
+  const cid = String(academicYearId).trim() + "-" + String(subjectId).trim();
+  const c = headers.indexOf("CurriculumID");
+  for (let i = values.length - 1; i >= 1; i--) {
+    if (String(values[i][c]).trim() === cid) {
+      sheet.deleteRow(i + 1);
+      invalidateSheetCache("CurriculumYears");
+      return true;
+    }
+  }
+  return false;
+}
+
+function curriculumLock_() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return null;
+  return lock;
+}
+
+/**
+ * เพิ่ม/แก้ไขรายวิชาในหลักสูตรของปีหนึ่ง (body.isEdit = true -> แก้ไข)
+ */
+function handleSaveCurriculumSubject(body) {
+  const info = curriculumYearInfo_(body.academicYearId);
+  if (!info.year) return { status: "error", message: "ไม่พบปีการศึกษาที่เลือก" };
+  const parsed = curriculumValuesFromBody_(body);
+  if (parsed.error) return { status: "error", message: parsed.error };
+  const subjectId = String(body.subjectId).trim();
+  const isEdit = body.isEdit === true || body.isEdit === "1" || body.isEdit === 1;
+
+  if (info.isCurrent) {
+    // ปีปัจจุบัน: ทำผ่านฟังก์ชันเดิมก่อน (ชีต Subjects) — ไม่สำเร็จ = ไม่แตะหลักสูตร
+    const payload = {
+      subjectId: subjectId,
+      subjectName: parsed.values.SubjectName,
+      subjectType: parsed.values.SubjectType,
+      evaluationType: parsed.values.EvaluationType,
+      subjectGroup: parsed.values.SubjectGroup,
+      subjectSubGroup: parsed.values.SubjectSubGroup,
+      credit: parsed.values.Credit,
+      hours: parsed.values.Hours,
+      gradeLevel: parsed.values.GradeLevel,
+    };
+    const r = isEdit ? handleUpdateSubject(payload) : handleAddSubject(payload);
+    if (r.status !== "success") return r;
+    invalidateSheetCache("Subjects");
+  }
+
+  const lock = curriculumLock_();
+  if (!lock) return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  try {
+    const exists = getCurriculumRowsForYear_(info.year.AcademicYearID).some((r) => String(r.SubjectID).trim() === subjectId);
+    if (!info.isCurrent) {
+      if (!isEdit && exists) return { status: "error", message: "มีรหัสวิชานี้ในหลักสูตรปีนี้อยู่แล้ว" };
+      if (isEdit && !exists) return { status: "error", message: "ไม่พบรายวิชานี้ในหลักสูตรปีนี้" };
+    }
+    curriculumWriteRows_(info.year.AcademicYearID, [{ subjectId: subjectId, values: parsed.values }], body.userId);
+  } finally {
+    lock.releaseLock();
+  }
+  return { status: "success", message: isEdit ? "แก้ไขรายวิชาเรียบร้อยแล้ว" : "เพิ่มรายวิชาเรียบร้อยแล้ว" };
+}
+
+/**
+ * เอารายวิชาออกจากหลักสูตรของปีหนึ่ง
+ * - ปีปัจจุบัน: ลบผ่าน handleDeleteSubject เดิม (มีขั้นยืนยันเมื่อมีข้อมูลผูก) แล้วลบแถวหลักสูตร
+ * - ปีอื่น: เอาออกได้เฉพาะเมื่อปีนั้นยังไม่มีข้อมูลของวิชานี้
+ */
+function handleRemoveCurriculumSubject(body) {
+  const info = curriculumYearInfo_(body.academicYearId);
+  if (!info.year) return { status: "error", message: "ไม่พบปีการศึกษาที่เลือก" };
+  const subjectId = String(body.subjectId || "").trim();
+  if (!subjectId) return { status: "error", message: "ไม่พบรหัสวิชาที่ต้องการเอาออก" };
+  const yearId = String(info.year.AcademicYearID).trim();
+
+  if (info.isCurrent) {
+    const r = handleDeleteSubject({ subjectId: subjectId, force: !!body.force });
+    if (r.status !== "success") return r;
+    invalidateSheetCache("Subjects");
+  } else {
+    const used = [];
+    [
+      ["TeachingAssignments", "การมอบหมายการสอน"],
+      ["GradeComponents", "โครงสร้างคะแนน"],
+      ["FinalResults", "ผลการเรียน"],
+      ["ActivityResults", "ผลกิจกรรมพัฒนาผู้เรียน"],
+      ["SemesterSubmissions", "การส่งผลการเรียน"],
+    ].forEach(([sheetName, label]) => {
+      const n = getSheetData(sheetName).filter(
+        (r) => String(r.AcademicYearID).trim() === yearId && String(r.SubjectID).trim() === subjectId
+      ).length;
+      if (n > 0) used.push(label + " " + n + " รายการ");
+    });
+    if (used.length) {
+      return { status: "error", message: "เอาออกไม่ได้ เพราะปีนี้มีข้อมูลของวิชานี้อยู่: " + used.join(", ") };
+    }
+  }
+
+  const lock = curriculumLock_();
+  if (!lock) return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  try {
+    curriculumDeleteRow_(yearId, subjectId);
+  } finally {
+    lock.releaseLock();
+  }
+  return { status: "success", message: info.isCurrent ? "ลบรายวิชาเรียบร้อยแล้ว" : "เอารายวิชาออกจากหลักสูตรปีนี้แล้ว" };
+}
+
+/**
+ * คัดลอกหลักสูตรจากปีหนึ่งไปอีกปี (ปีปลายทางต้องยังไม่มีหลักสูตรเลย — ไม่เขียนทับของเดิม)
+ */
+function handleCopyCurriculum(body) {
+  const from = curriculumYearInfo_(body.fromYearId);
+  const to = curriculumYearInfo_(body.toYearId);
+  if (!from.year || !to.year) return { status: "error", message: "ไม่พบปีการศึกษาที่เลือก" };
+  if (String(from.year.AcademicYearID) === String(to.year.AcademicYearID)) {
+    return { status: "error", message: "ปีต้นทางและปีปลายทางต้องเป็นคนละปี" };
+  }
+  const lock = curriculumLock_();
+  if (!lock) return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  try {
+    if (getCurriculumRowsForYear_(to.year.AcademicYearID).length > 0) {
+      return { status: "error", message: "ปีปลายทางมีหลักสูตรอยู่แล้ว (คัดลอกได้เฉพาะปีที่ยังไม่มีหลักสูตร)" };
+    }
+    const src = getCurriculumRowsForYear_(from.year.AcademicYearID);
+    if (src.length === 0) return { status: "error", message: "ปีต้นทางยังไม่มีหลักสูตร" };
+    const items = src.map((r) => {
+      const values = {};
+      CURRICULUM_FIELDS.forEach((f) => (values[f] = r[f]));
+      return { subjectId: r.SubjectID, values: values, orderIndex: r.OrderIndex, yearValue: to.year.AcademicYearID };
+    });
+    curriculumWriteRows_(to.year.AcademicYearID, items, body.userId);
+    return { status: "success", message: "คัดลอกหลักสูตร " + items.length + " รายวิชา จากปี " + from.year.Year + " ไปปี " + to.year.Year + " แล้ว" };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * นำเข้ารายวิชาจากไฟล์เข้าหลักสูตรของปีหนึ่ง
+ * - ปีปัจจุบัน: ใช้ handleAddSubjectsBulk เดิม แล้วเพิ่มรายวิชาที่นำเข้าสำเร็จลงหลักสูตรปีนี้
+ * - ปีอื่น: เพิ่มลงหลักสูตรของปีนั้นอย่างเดียว (ข้ามรหัสที่มีในหลักสูตรปีนี้แล้ว/ซ้ำในไฟล์/ข้อมูลไม่ถูกต้อง)
+ */
+function handleAddCurriculumSubjectsBulk(body) {
+  const info = curriculumYearInfo_(body.academicYearId);
+  if (!info.year) return { status: "error", message: "ไม่พบปีการศึกษาที่เลือก" };
+  const inputRows = body.subjects;
+  if (!Array.isArray(inputRows) || inputRows.length === 0) {
+    return { status: "error", message: "ไม่พบข้อมูลรายวิชาที่จะนำเข้า" };
+  }
+  const yearId = info.year.AcademicYearID;
+
+  if (info.isCurrent) {
+    const r = handleAddSubjectsBulk({ subjects: inputRows });
+    if (r.status !== "success") return r;
+    invalidateSheetCache("Subjects");
+    const lock = curriculumLock_();
+    if (!lock) return { status: "error", message: "นำเข้ารายวิชาแล้ว แต่ยังเพิ่มลงหลักสูตรปีนี้ไม่ได้ (ระบบไม่ว่าง) กรุณาแจ้งผู้ดูแลระบบ" };
+    try {
+      const inYear = {};
+      getCurriculumRowsForYear_(yearId).forEach((x) => (inYear[String(x.SubjectID).trim()] = true));
+      const subjectById = {};
+      getSheetData("Subjects").forEach((s) => (subjectById[String(s.SubjectID).trim()] = s));
+      const items = [];
+      inputRows.forEach((row) => {
+        const sid = String(row.subjectId || "").trim();
+        const s = subjectById[sid];
+        if (!sid || !s || inYear[sid]) return;
+        const values = {};
+        CURRICULUM_FIELDS.forEach((f) => (values[f] = s[f] === undefined ? "" : s[f]));
+        items.push({ subjectId: sid, values: values });
+        inYear[sid] = true;
+      });
+      if (items.length) curriculumWriteRows_(yearId, items, body.userId);
+    } finally {
+      lock.releaseLock();
+    }
+    return r;
+  }
+
+  const lock = curriculumLock_();
+  if (!lock) return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  try {
+    const inYear = {};
+    getCurriculumRowsForYear_(yearId).forEach((x) => (inYear[String(x.SubjectID).trim()] = true));
+    const items = [];
+    const skipped = [];
+    inputRows.forEach((row, i) => {
+      const rowNum = i + 2;
+      const sid = String(row.subjectId || "").trim();
+      const parsed = curriculumValuesFromBody_(Object.assign({}, row, { hours: undefined }));
+      if (parsed.error) {
+        skipped.push(`แถว ${rowNum} (${sid || "ไม่ระบุรหัส"}): ${parsed.error === "กรุณากรอกข้อมูลให้ครบถ้วน" ? "ข้อมูลไม่ครบถ้วน" : parsed.error}`);
+        return;
+      }
+      if (inYear[sid]) {
+        skipped.push(`แถว ${rowNum} (${sid}): มีรหัสวิชานี้ในหลักสูตรปีนี้แล้ว`);
+        return;
+      }
+      inYear[sid] = true;
+      items.push({ subjectId: sid, values: parsed.values });
+    });
+    if (items.length) curriculumWriteRows_(yearId, items, body.userId);
+    const message =
+      items.length > 0
+        ? `นำเข้าสำเร็จ ${items.length} รายวิชา` + (skipped.length > 0 ? ` (ข้าม ${skipped.length} รายการ: ${skipped.join(", ")})` : "")
+        : `ไม่สามารถนำเข้ารายวิชาใดได้เลย: ${skipped.join(", ")}`;
+    return { status: items.length > 0 ? "success" : "error", message: message, data: { addedCount: items.length, skipped: skipped } };
+  } finally {
+    lock.releaseLock();
+  }
+}
 
 
 

@@ -27,9 +27,16 @@
     <div class="p-4 sm:p-6">
 
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-        <h1 class="text-lg font-bold text-wsecondary">
-          <i class="fa-solid fa-book text-wprimary mr-2"></i>จัดการหลักสูตร/รายวิชา
-        </h1>
+        <div class="flex flex-wrap items-center gap-3">
+          <h1 class="text-lg font-bold text-wsecondary">
+            <i class="fa-solid fa-book text-wprimary mr-2"></i>จัดการหลักสูตร/รายวิชา
+          </h1>
+          <div class="flex items-center gap-2">
+            <label for="yearSelect" class="text-sm text-gray-500 whitespace-nowrap">ปีการศึกษา</label>
+            <select id="yearSelect" class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
+            <span id="yearBadge" class="hidden"></span>
+          </div>
+        </div>
         <div class="flex items-center gap-2">
           <input id="searchInput" type="text" placeholder="ค้นหารหัส/ชื่อวิชา"
                  class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30 w-full sm:w-56">
@@ -44,7 +51,20 @@
         </div>
       </div>
 
-      <div class="bg-white rounded-xl shadow overflow-hidden">
+      <!-- ปีที่ยังไม่มีหลักสูตร: คัดลอกจากปีอื่น -->
+      <div id="emptyCurriculumPanel" class="hidden bg-white rounded-xl shadow p-6 mb-4 text-center">
+        <i class="fa-solid fa-book-open text-4xl text-gray-300"></i>
+        <p class="mt-3 font-bold text-wsecondary"><span id="emptyYearLabel"></span> ยังไม่มีหลักสูตร</p>
+        <p class="mt-1 text-sm text-gray-500">คัดลอกหลักสูตรจากปีอื่นมาเป็นจุดเริ่มต้น แล้วค่อยแก้เฉพาะวิชาที่ต่างไป หรือกด "เพิ่มรายวิชา" / "นำเข้าจากไฟล์" เพื่อสร้างเอง</p>
+        <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <label for="copyFromSelect" class="text-sm text-gray-600">คัดลอกจากปี</label>
+          <select id="copyFromSelect" class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
+          <button id="copyCurriculumBtn" type="button" class="flex items-center gap-2 bg-wprimary hover:bg-wprimary-dark text-white text-sm font-medium px-4 py-2 rounded-lg transition">
+            <i class="fa-solid fa-copy"></i>คัดลอกหลักสูตร
+          </button>
+        </div>
+      </div>
+      <div id="subjectTableCard" class="bg-white rounded-xl shadow overflow-hidden">
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead class="bg-gray-50 text-gray-500 text-xs uppercase">
@@ -138,8 +158,13 @@
             <div>
               <label class="block text-sm font-medium text-gray-700 mb-1">หน่วยกิต</label>
               <select id="f-credit" required class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-wprimary/30">
-                <option value="1">1</option>
+                <option value="0.25">0.25</option>
+                <option value="0.5">0.5</option>
+                <option value="0.75">0.75</option>
+                <option value="1" selected>1</option>
+                <option value="1.5">1.5</option>
                 <option value="2">2</option>
+                <option value="2.5">2.5</option>
                 <option value="3">3</option>
                 <option value="4">4</option>
                 <option value="5">5</option>
@@ -184,7 +209,7 @@
     <div class="absolute inset-0 flex items-center justify-center p-4">
       <div class="bg-white rounded-xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto">
         <div class="flex items-center justify-between px-5 py-4 border-b border-gray-100">
-          <h2 class="font-semibold text-wsecondary">นำเข้ารายวิชาจากไฟล์เทมเพลต</h2>
+          <h2 class="font-semibold text-wsecondary">นำเข้ารายวิชาจากไฟล์เทมเพลต <span id="importYearLabel" class="text-wprimary"></span></h2>
           <button onclick="closeImportModal()" class="text-gray-400 hover:text-gray-600">
             <i class="fa-solid fa-xmark text-lg"></i>
           </button>

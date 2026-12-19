@@ -61,6 +61,7 @@ const FAST_ACTIONS = {
   getDirectorReportData: "fastcheck",
   getRegistrarTeacherProgressOverview: "fastcheck",
   getTeacherProgressDetail: "fastcheck",
+  getCurriculumPageData: "fastcheck", // หลักสูตรรายปี (19 ธ.ค. 2569)
 };
 
 async function callFastApi(action, payload) {
