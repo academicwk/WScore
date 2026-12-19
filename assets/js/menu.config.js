@@ -132,22 +132,6 @@ const MENU_CONFIG = [
     href: "activity-results-manage.html",
   },
   {
-    // ผลการเรียนย้อนหลัง (19 ธ.ค. 2569)
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
-    group: "บันทึกผลการประเมิน",
-    icon: "fa-clock-rotate-left",
-    label: "ผลการเรียนย้อนหลัง",
-    href: "historical-results-manage.html",
-  },
-  {
-    // ผลการเรียนย้อนหลังรายคน (นักเรียนย้ายมา) (19 ธ.ค. 2569)
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
-    group: "บันทึกผลการประเมิน",
-    icon: "fa-user-clock",
-    label: "ผลการเรียนย้อนหลัง (รายคน)",
-    href: "historical-student-manage.html",
-  },
-  {
     // ยังไม่ได้สร้างหน้านี้ (จะทำในอนาคต) — 27 ก.ย. 2569
     roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
     group: "บันทึกผลการประเมิน",
@@ -162,6 +146,22 @@ const MENU_CONFIG = [
     icon: "fa-star",
     label: "คุณลักษณะอันพึงประสงค์",
     href: "desirable-characteristics-manage.html",
+  },
+  {
+    // ผลการเรียนย้อนหลัง (19 ธ.ค. 2569)
+    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    group: "บันทึกผลการประเมิน",
+    icon: "fa-clock-rotate-left",
+    label: "ผลการเรียนย้อนหลัง",
+    href: "historical-results-manage.html",
+  },
+  {
+    // ผลการเรียนย้อนหลังรายคน (นักเรียนย้ายมา) (19 ธ.ค. 2569)
+    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    group: "บันทึกผลการประเมิน",
+    icon: "fa-user-clock",
+    label: "ผลการเรียนย้อนหลัง (รายคน)",
+    href: "historical-student-manage.html",
   },
 
   // กลุ่ม "เอกสารทางการศึกษา"
