@@ -38,6 +38,8 @@ const ACTION_ROLES = {
   getAcademicYears: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   setCurrentAcademicYear: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   addAcademicYear: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  updateAcademicYear: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  deleteAcademicYear: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   getSubjects: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   addSubject: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   addSubjectsBulk: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
@@ -281,6 +283,12 @@ function doPost(e) {
         break;
       case "addAcademicYear":
         result = handleAddAcademicYear(body);
+        break;
+      case "updateAcademicYear":
+        result = handleUpdateAcademicYear(body);
+        break;
+      case "deleteAcademicYear":
+        result = handleDeleteAcademicYear(body);
         break;
       case "getSubjects":
         result = handleGetSubjects();
@@ -1587,6 +1595,133 @@ function handleAddAcademicYear(body) {
   invalidateSheetCache("AcademicYears"); // 17 ธ.ค. 2569: แคชชีตที่ใช้ในรายงานรายบุคคล
 
   return { status: "success", message: "เพิ่มปีการศึกษาเรียบร้อยแล้ว" };
+}
+
+/**
+ * แก้วันเริ่มต้น/วันสิ้นสุดของปีการศึกษา (19 ธ.ค. 2569) — แก้เฉพาะ 2 ช่องนี้ ไม่แตะปี/สถานะปีปัจจุบัน
+ */
+function handleUpdateAcademicYear(body) {
+  const academicYearId = String((body && body.academicYearId) || "").trim();
+  const startDate = String((body && body.startDate) || "").trim();
+  const endDate = String((body && body.endDate) || "").trim();
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+  if (!academicYearId || !startDate || !endDate) {
+    return { status: "error", message: "กรุณากรอกข้อมูลให้ครบถ้วน" };
+  }
+  if (!DATE_RE.test(startDate) || !DATE_RE.test(endDate)) {
+    return { status: "error", message: "รูปแบบวันที่ไม่ถูกต้อง" };
+  }
+  if (startDate >= endDate) {
+    return { status: "error", message: "วันสิ้นสุดต้องอยู่หลังวันเริ่มต้น" };
+  }
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  }
+  try {
+    const sheet = SS.getSheetByName("AcademicYears");
+    const values = sheet.getDataRange().getValues();
+    const headers = values[0];
+    const idCol = headers.indexOf("AcademicYearID");
+    const startCol = headers.indexOf("StartDate");
+    const endCol = headers.indexOf("EndDate");
+    if (idCol === -1 || startCol === -1 || endCol === -1) {
+      return { status: "error", message: "โครงสร้าง Sheet AcademicYears ไม่ถูกต้อง" };
+    }
+    let rowIndex = -1;
+    for (let i = 1; i < values.length; i++) {
+      if (String(values[i][idCol]).trim() === academicYearId) { rowIndex = i + 1; break; }
+    }
+    if (rowIndex === -1) {
+      return { status: "error", message: "ไม่พบปีการศึกษานี้ในระบบ" };
+    }
+
+    sheet.getRange(rowIndex, startCol + 1).setValue(startDate);
+    sheet.getRange(rowIndex, endCol + 1).setValue(endDate);
+
+    CacheService.getScriptCache().remove("academicYears");
+    invalidateSheetCache("AcademicYears");
+    return { status: "success", message: "แก้ไขวันที่ของปีการศึกษาเรียบร้อยแล้ว" };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * ลบปีการศึกษา (19 ธ.ค. 2569) — ลบได้เฉพาะปีที่ "ไม่ใช่ปีปัจจุบัน" และ "ไม่มีข้อมูลใดผูกอยู่" เท่านั้น
+ * ตรวจทุกชีตในไฟล์หลักที่มีคอลัมน์ AcademicYearID (ห้อง, ลงทะเบียน, มอบหมายสอน, ช่องคะแนน, ผลการเรียน, กิจกรรม,
+ * ช่วงเวลาบันทึก, หลักสูตรรายปี, ปถ.12, คะแนนชีตเดิม ฯลฯ) + ไฟล์คะแนนแยกที่ตั้งค่าไว้สำหรับปีนั้น
+ */
+function handleDeleteAcademicYear(body) {
+  const academicYearId = String((body && body.academicYearId) || "").trim();
+  if (!academicYearId) {
+    return { status: "error", message: "ไม่พบปีการศึกษาที่ต้องการลบ" };
+  }
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  }
+  try {
+    const ySheet = SS.getSheetByName("AcademicYears");
+    const yValues = ySheet.getDataRange().getValues();
+    const yHeaders = yValues[0];
+    const idCol = yHeaders.indexOf("AcademicYearID");
+    const currentCol = yHeaders.indexOf("IsCurrent");
+    let rowIndex = -1;
+    let isCurrent = false;
+    for (let i = 1; i < yValues.length; i++) {
+      if (String(yValues[i][idCol]).trim() === academicYearId) {
+        rowIndex = i + 1;
+        const v = currentCol === -1 ? "" : yValues[i][currentCol];
+        isCurrent = v === true || String(v).toUpperCase() === "TRUE";
+        break;
+      }
+    }
+    if (rowIndex === -1) {
+      return { status: "error", message: "ไม่พบปีการศึกษานี้ในระบบ" };
+    }
+    if (isCurrent) {
+      return { status: "error", message: "ลบปีปัจจุบันไม่ได้ กรุณาตั้งปีอื่นเป็นปีปัจจุบันก่อน" };
+    }
+
+    // ตรวจข้อมูลที่ผูกกับปีนี้ (อ่านเฉพาะคอลัมน์ AcademicYearID ของแต่ละชีต)
+    const used = [];
+    SS.getSheets().forEach((sh) => {
+      const name = sh.getName();
+      if (name === "AcademicYears") return;
+      const lastRow = sh.getLastRow();
+      const lastCol = sh.getLastColumn();
+      if (lastRow < 2 || lastCol < 1) return;
+      const headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map((h) => String(h).trim());
+      const col = headers.indexOf("AcademicYearID");
+      if (col === -1) return;
+      const ids = sh.getRange(2, col + 1, lastRow - 1, 1).getValues();
+      let n = 0;
+      for (let i = 0; i < ids.length; i++) {
+        if (String(ids[i][0]).trim() === academicYearId) n++;
+      }
+      if (n > 0) used.push(name + " " + n + " แถว");
+    });
+    getScoreStoreConfigs().forEach((cfg) => {
+      if (String(cfg.AcademicYearID).trim() === academicYearId) used.push("ไฟล์คะแนน " + cfg.StoreKey);
+    });
+    if (used.length > 0) {
+      return {
+        status: "error",
+        message: "ลบไม่ได้ เพราะมีข้อมูลผูกกับปีการศึกษานี้อยู่: " + used.join(", "),
+      };
+    }
+
+    ySheet.deleteRow(rowIndex);
+    CacheService.getScriptCache().remove("academicYears");
+    invalidateSheetCache("AcademicYears");
+    return { status: "success", message: "ลบปีการศึกษาเรียบร้อยแล้ว" };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 
