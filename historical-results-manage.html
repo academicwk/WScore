@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
+<title>บันทึกผลการเรียนย้อนหลัง - W-Score</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="assets/js/theme.config.js"></script>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body class="font-sans bg-gray-50">
+
+  <div id="app-header"></div>
+  <div id="app-sidebar"></div>
+
+  <main class="pt-16 lg:pl-64 min-h-screen transition-all">
+    <div class="p-4 sm:p-6">
+
+      <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3 mb-4">
+        <div>
+          <h1 class="text-lg font-bold text-wsecondary">
+            <i class="fa-solid fa-clock-rotate-left text-wprimary mr-2"></i>บันทึกผลการเรียนย้อนหลัง
+          </h1>
+          <p class="text-xs text-gray-500 mt-1">ยึดนักเรียนตามชั้นปัจจุบัน บันทึกผลของปีที่ผ่านมาทีละระดับชั้น (รายวิชาตามหลักสูตรของปีนั้น)</p>
+        </div>
+        <div class="flex flex-wrap items-end gap-3">
+          <div>
+            <label for="gradeSelect" class="block text-xs text-gray-500 mb-1">นักเรียนชั้นปัจจุบัน <span id="currentYearLabel"></span></label>
+            <select id="gradeSelect" class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
+          </div>
+          <div>
+            <label for="yearSelect" class="block text-xs text-gray-500 mb-1">ผลการเรียนของปี</label>
+            <select id="yearSelect" class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
+          </div>
+          <button id="saveBtn" type="button" disabled
+                  class="flex items-center gap-2 bg-wprimary hover:bg-wprimary-dark text-white text-sm font-medium px-4 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <i class="fa-solid fa-floppy-disk"></i>บันทึกทั้งระดับชั้น
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-wprimary-light/40 border border-wprimary/20 rounded-lg p-3 text-xs text-gray-600 space-y-1 mb-4">
+        <p><i class="fa-solid fa-circle-info text-wprimary mr-1"></i>คัดลอกเกรดจาก Excel แล้วคลิกช่องแรกที่ต้องการ กด Ctrl+V วางได้ทั้งตาราง หรือพิมพ์ทีละช่อง (Enter = ลงช่องถัดไป)</p>
+        <p>ค่าที่ใช้ได้: 0, 1, 1.5, 2, 2.5, 3, 3.5, 4 &nbsp;|&nbsp; กิจกรรมพัฒนาผู้เรียน: ผ, มผ &nbsp;|&nbsp; ช่องว่าง = ไม่มีผล (ถ้าเคยบันทึกไว้จะถูกลบ)</p>
+        <p>เอาติ๊ก "บันทึก" ออก = ไม่แตะข้อมูลของนักเรียนคนนั้นเลย (เช่น ย้ายมาจากโรงเรียนอื่น ให้บันทึกรายคนภายหลัง)</p>
+      </div>
+
+      <div id="statusBar" class="flex flex-wrap items-center gap-3 text-xs text-gray-500 mb-2"></div>
+
+      <div id="emptyPanel" class="hidden bg-white rounded-xl shadow p-6 text-center text-sm text-gray-500"></div>
+
+      <div id="gridCard" class="hidden bg-white rounded-xl shadow overflow-hidden">
+        <div class="overflow-auto max-h-[70vh]">
+          <table class="text-sm border-collapse" id="gridTable">
+            <thead id="gridHead" class="bg-gray-50 text-gray-600 text-xs sticky top-0 z-20"></thead>
+            <tbody id="gridBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+<script src="assets/js/api.config.js"></script>
+<script src="assets/js/menu.config.js"></script>
+<script src="assets/js/layout.js"></script>
+<script src="assets/js/historical-results-manage.js"></script>
+</body>
+</html>

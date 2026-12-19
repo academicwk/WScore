@@ -256,3 +256,41 @@ function Curriculum_5_Fill() {
   Logger.log(log.join("\n"));
   return log;
 }
+
+// =====================================================================
+// ขั้นที่ 3.1 (19 ธ.ค. 2569): สร้างชีตว่าง "HistoricalResults" (ผลการเรียนย้อนหลัง)
+//   Historical_1_Create   สร้างชีต + หัวคอลัมน์ (ถ้ามีชีตอยู่แล้ว จะหยุดทันที ไม่เขียนทับ) + ส่งตารางว่างไป Supabase
+//   ไม่แตะชีตอื่นใด
+// =====================================================================
+function Historical_1_Create() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const name = "HistoricalResults";
+  const headers = ["HistoricalResultID", "StudentID", "AcademicYearID", "GradeLevel", "SubjectID", "Grade", "SubjectName", "Credit", "Source", "RecordedBy", "RecordedAt"];
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("ระบบกำลังบันทึกข้อมูลอื่นอยู่ กรุณาลองใหม่อีกครั้ง");
+  const log = [];
+  try {
+    if (ss.getSheetByName(name)) throw new Error("มีชีต " + name + " อยู่แล้ว — หยุด ไม่เขียนทับ");
+    const sheet = ss.insertSheet(name, ss.getNumSheets());
+    sheet.getRange(1, 1, sheet.getMaxRows(), 1).setNumberFormat("@"); // HistoricalResultID เป็นข้อความเสมอ
+    sheet.getRange(1, 5, sheet.getMaxRows(), 1).setNumberFormat("@"); // SubjectID เป็นข้อความเสมอ
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight("bold");
+    sheet.setFrozenRows(1);
+    SpreadsheetApp.flush();
+    const back = sheet.getRange(1, 1, 1, headers.length).getValues()[0].map(String);
+    if (back.join("|") !== headers.join("|")) throw new Error("ตรวจหัวคอลัมน์ไม่ตรง — ให้แจ้ง Claude");
+    log.push("สร้างชีต " + name + " แล้ว (" + headers.length + " คอลัมน์, ยังไม่มีข้อมูล)");
+  } finally {
+    lock.releaseLock();
+  }
+  try {
+    const data = SB_readMainSheet_(name);
+    SB_rpc_("ws_replace", { p_table: name, p_filter_col: null, p_filter_vals: null, p_rows: data.rows });
+    const remote = SB_remoteChecksum_(name);
+    log.push("Supabase: ตาราง " + name + " พร้อม (" + remote.n + " แถว)");
+  } catch (e) {
+    log.push("ส่งไป Supabase ไม่สำเร็จ (ชีตปลอดภัย): " + e.message);
+  }
+  Logger.log(log.join("\n"));
+  return log;
+}
