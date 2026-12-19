@@ -3239,16 +3239,16 @@ function fillPt06Sheet(sheet, student, enrollment, cls, academicYear, printed, m
   sheet.getRange(TEMPLATE_FIRST_DATA_ROW, 1, dataRows.length, 16).setValues(dataRows);
 
   // ----- "คิดเป็นร้อยละ" แถวถัดจากรายวิชาสุดท้าย (ใช้ตารางเดิมของเทมเพลต ไม่แก้ฟอร์ม) — 18 ธ.ค. 2569 -----
-  // ป้ายในช่องรายวิชา (C) ค่าอยู่ใต้คอลัมน์คะแนนรวม (100): I = ภาค 1, L = ภาค 2, O = ปลายปี — ตัวหนาทั้งแถว
+  // ป้ายในช่องรายวิชา (C) ชิดขวา ค่าอยู่ใต้คอลัมน์คะแนนรวม (100): I = ภาค 1, L = ภาค 2, O = ปลายปี — ตัวปกติ ขีดเส้นใต้ (ผู้ใช้เลือก 19 ธ.ค. 2569)
   const pct = printed.percent || {};
   const pctCell = (v) => (v === null || v === undefined ? "-" : v);
   const pctRow = TEMPLATE_FIRST_DATA_ROW + dataRows.length;
-  sheet.getRange(pctRow, 3).setValue("คิดเป็นร้อยละ");
+  sheet.getRange(pctRow, 3).setValue("คิดเป็นร้อยละ").setHorizontalAlignment("right").setFontLine("underline");
   sheet
     .getRange(pctRow, 9, 1, 7)
     .setNumberFormat("0.00")
+    .setFontLine("underline")
     .setValues([[pctCell(pct.sem1), "", "", pctCell(pct.sem2), "", "", pctCell(pct.year)]]);
-  sheet.getRange(pctRow, 3, 1, 14).setFontWeight("bold");
 
   // ปรับย่อขนาดฟอนต์อัตโนมัติเฉพาะคอลัมน์ "รายวิชา" (C:D) ถ้าข้อความยาวเกินความกว้างคอลัมน์จริง
   // (Apps Script ยังไม่มีฟีเจอร์ "Shrink to fit" ให้ใช้ตรงๆ จึงประมาณขนาดฟอนต์จากความยาวตัวอักษรเทียบความกว้างคอลัมน์เอง
