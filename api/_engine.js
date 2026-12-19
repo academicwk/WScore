@@ -278,6 +278,7 @@ const HANDLERS = {
   getDirectorReportData: (g, body) => g.handleGetDirectorReportData(body),
   getRegistrarTeacherProgressOverview: (g, body) => g.handleGetRegistrarTeacherProgressOverview(body),
   getTeacherProgressDetail: (g, body) => g.handleGetTeacherProgressDetail(body),
+  getCurriculumPageData: (g, body) => g.handleGetCurriculumPageData(body), // หลักสูตรรายปี (19 ธ.ค. 2569)
 };
 // ปีการศึกษาปัจจุบัน + ภาคเรียนที่เปิด (ตรรกะเดียวกับต้น handleGetRegistrarTeacherProgressOverview) — คืน null ถ้าไม่แน่ใจ
 function currentPeriodForScores(g) {
