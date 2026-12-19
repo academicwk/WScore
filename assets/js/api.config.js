@@ -167,7 +167,79 @@ function fastHoldStart() {
   fastShowBadge("ทางด่วนพักชั่วคราว (รอข้อมูลซิงก์)", false);
 }
 
+// ===== หน้าจอ "กำลังบันทึก" แบบเด่นชัด (19 ธ.ค. 2569) =====
+// ทุกคำสั่งที่เป็นการบันทึก/แก้ไข/ลบ (ไม่ใช่ get*, generate* ซึ่งหน้าออกรายงานมีหน้าต่างรอของตัวเองอยู่แล้ว)
+// แสดงทับทั้งหน้าจอ: วงหมุน + ข้อความ + เวลาที่ผ่านไป + เตือนอย่าปิดหน้า (ขึ้นหลัง 250ms กันกะพริบเมื่อเสร็จเร็ว)
+// ถ้าหน้านั้นเปิดหน้าต่างรอของ SweetAlert อยู่แล้ว จะไม่ซ้อนอีกชั้น
+function isWriteAction(action) {
+  return !/^(get|generate)/.test(action) && ["login", "logout", "batch"].indexOf(action) === -1;
+}
+let savingOverlayCount = 0;
+let savingOverlayTimer = null;
+let savingOverlayTick = null;
+let savingOverlayStartedAt = 0;
+function savingOverlayBeforeUnload(e) {
+  e.preventDefault();
+  e.returnValue = "";
+  return "";
+}
+function savingOverlayStart() {
+  savingOverlayCount++;
+  if (savingOverlayCount > 1) return;
+  savingOverlayStartedAt = Date.now();
+  window.addEventListener("beforeunload", savingOverlayBeforeUnload);
+  savingOverlayTimer = setTimeout(() => {
+    try {
+      if (typeof Swal !== "undefined" && Swal.isVisible && Swal.isVisible() && Swal.isLoading && Swal.isLoading()) return;
+      let el = document.getElementById("wsSavingOverlay");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "wsSavingOverlay";
+        el.setAttribute("role", "status");
+        el.setAttribute("aria-live", "polite");
+        el.className = "fixed inset-0 z-[2000] flex items-center justify-center bg-black/40 backdrop-blur-[1px] px-4";
+        el.innerHTML =
+          '<div class="bg-white rounded-2xl shadow-2xl px-8 py-7 w-full max-w-xs text-center">' +
+          '<i class="fa-solid fa-circle-notch fa-spin text-5xl text-wprimary"></i>' +
+          '<p class="mt-4 text-lg font-bold text-wsecondary">กำลังบันทึกข้อมูล...</p>' +
+          '<p class="mt-1 text-sm text-gray-500">กรุณารอสักครู่ อย่าปิดหรือออกจากหน้านี้</p>' +
+          '<p id="wsSavingElapsed" class="mt-3 text-xs text-gray-400"></p>' +
+          "</div>";
+        document.body.appendChild(el);
+      }
+      el.style.display = "flex";
+      const elapsedEl = document.getElementById("wsSavingElapsed");
+      const tick = () => {
+        if (elapsedEl) elapsedEl.textContent = "ผ่านไป " + Math.floor((Date.now() - savingOverlayStartedAt) / 1000) + " วินาที";
+      };
+      tick();
+      savingOverlayTick = setInterval(tick, 1000);
+    } catch (err) {
+      // แสดงหน้าจอรอไม่ได้ ไม่กระทบการบันทึก
+    }
+  }, 250);
+}
+function savingOverlayEnd() {
+  savingOverlayCount = Math.max(0, savingOverlayCount - 1);
+  if (savingOverlayCount > 0) return;
+  clearTimeout(savingOverlayTimer);
+  clearInterval(savingOverlayTick);
+  window.removeEventListener("beforeunload", savingOverlayBeforeUnload);
+  const el = document.getElementById("wsSavingOverlay");
+  if (el) el.style.display = "none";
+}
+
 async function callApi(action, payload = {}) {
+  if (!isWriteAction(action)) return callApiCore(action, payload);
+  savingOverlayStart();
+  try {
+    return await callApiCore(action, payload);
+  } finally {
+    savingOverlayEnd();
+  }
+}
+
+async function callApiCore(action, payload = {}) {
   let mode = fastModeFor(action);
   if (mode !== "off" && fastHoldActive()) mode = "off";
   if (mode === "fast") {
