@@ -312,6 +312,21 @@ function updateStatus() {
   });
   const completeRows = Object.keys(filledByRow).filter((r) => filledByRow[r] === histData.subjects.length).length;
 
+  // ไฮไลต์ช่องว่าง เฉพาะแถวที่เริ่มกรอกแล้ว (มีอย่างน้อย 1 วิชา) — ช่วยสังเกตว่าเว้นว่างเพราะไม่ได้เรียน หรือลืมกรอก
+  let partialRows = 0;
+  const partialSeen = {};
+  document.querySelectorAll(".grade-cell").forEach((cell) => {
+    const r = cell.dataset.row;
+    const isBlank = String(cell.value).trim() === "";
+    const mark = !cell.disabled && isBlank && (filledByRow[r] || 0) > 0;
+    cell.classList.toggle("bg-amber-100", mark);
+    cell.classList.toggle("border-amber-400", mark);
+    if (mark && !partialSeen[r]) {
+      partialSeen[r] = true;
+      partialRows++;
+    }
+  });
+
   const allBox = document.getElementById("checkAll");
   if (allBox) {
     allBox.checked = checkedCount === total;
@@ -322,6 +337,7 @@ function updateStatus() {
     <span><i class="fa-solid fa-users text-wprimary mr-1"></i>เลือกบันทึก ${checkedCount}/${total} คน</span>
     <span><i class="fa-solid fa-book text-wprimary mr-1"></i>${histData.subjects.length} วิชา (ปี ${escapeHtml(yearLabel())} ชั้น ${escapeHtml(histData.gradeLevel)})</span>
     <span><i class="fa-solid fa-circle-check text-wprimary mr-1"></i>กรอกครบทุกวิชา ${completeRows} คน</span>
+    ${partialRows ? `<span class="text-amber-700"><span class="inline-block w-3 h-3 align-middle rounded-sm bg-amber-100 border border-amber-400 mr-1"></span>มีช่องเว้นว่าง ${partialRows} คน (ไม่ได้เรียน หรือยังไม่กรอก?)</span>` : ""}
     ${bad ? `<span class="text-red-600 font-medium"><i class="fa-solid fa-triangle-exclamation mr-1"></i>ค่าไม่ถูกต้อง ${bad} ช่อง</span>` : ""}
     ${histDirty ? '<span class="text-amber-600"><i class="fa-solid fa-pen mr-1"></i>ยังไม่ได้บันทึก</span>' : ""}`;
   document.getElementById("saveBtn").disabled = bad > 0 || checkedCount === 0;
