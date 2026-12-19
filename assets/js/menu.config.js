@@ -166,6 +166,14 @@ const MENU_CONFIG = [
 
   // กลุ่ม "เอกสารทางการศึกษา"
   {
+    // ใบรับรองผลการเรียน (20 ธ.ค. 2569)
+    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    group: "เอกสารทางการศึกษา",
+    icon: "fa-certificate",
+    label: "ออกเอกสาร ปถ.01",
+    href: "pt01-report.html",
+  },
+  {
     roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
     group: "เอกสารทางการศึกษา",
     icon: "fa-file-pdf",

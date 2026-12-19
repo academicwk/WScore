@@ -330,3 +330,32 @@ function Historical_2_AddSubjectType() {
   Logger.log(log.join("\n"));
   return log;
 }
+
+// =====================================================================
+// ปถ.01 (20 ธ.ค. 2569): สร้างชีต "Pt01Issues" ทะเบียนคุมเลขที่ใบรับรองผลการเรียน
+//   สร้างชีตใหม่ว่างๆ อย่างเดียว ไม่แตะชีตอื่น — ถ้ามีอยู่แล้วจะหยุด ไม่เขียนทับ
+//   (ไม่ต้องส่งไป Supabase: ใช้ตอนออกเอกสารผ่าน Apps Script เท่านั้น)
+// =====================================================================
+function Pt01_1_CreateLog() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const name = "Pt01Issues";
+  const headers = ["IssueID", "DocNo", "IssueYear", "StudentID", "StudentName", "ClassID", "GradeLevel", "IssueDate", "RegistrarName", "DirectorName", "Mode", "IssuedBy", "IssuedAt", "Status"];
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("ระบบกำลังบันทึกข้อมูลอื่นอยู่ กรุณาลองใหม่อีกครั้ง");
+  try {
+    if (ss.getSheetByName(name)) {
+      Logger.log("มีชีต " + name + " อยู่แล้ว — ไม่ทำอะไร");
+      return;
+    }
+    const sheet = ss.insertSheet(name, ss.getNumSheets());
+    sheet.getRange(1, 1, sheet.getMaxRows(), headers.length).setNumberFormat("@");
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight("bold");
+    sheet.setFrozenRows(1);
+    SpreadsheetApp.flush();
+    const back = sheet.getRange(1, 1, 1, headers.length).getValues()[0].map(String);
+    if (back.join("|") !== headers.join("|")) throw new Error("ตรวจหัวคอลัมน์ไม่ตรง — ให้แจ้ง Claude");
+    Logger.log("สร้างชีต " + name + " แล้ว (" + headers.length + " คอลัมน์, ยังไม่มีข้อมูล)");
+  } finally {
+    lock.releaseLock();
+  }
+}
