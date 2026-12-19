@@ -294,3 +294,39 @@ function Historical_1_Create() {
   Logger.log(log.join("\n"));
   return log;
 }
+
+// =====================================================================
+// ขั้นที่ 3.3 (19 ธ.ค. 2569): เพิ่มคอลัมน์ "SubjectType" ต่อท้ายชีต HistoricalResults
+//   (เก็บประเภทวิชาของโรงเรียนเดิม สำหรับผลรายคนของนักเรียนย้ายมา) — เพิ่มหัวคอลัมน์อย่างเดียว ไม่แตะข้อมูล
+//   ถ้ามีคอลัมน์นี้อยู่แล้ว จะไม่ทำอะไร
+// =====================================================================
+function Historical_2_AddSubjectType() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("HistoricalResults");
+  if (!sheet) throw new Error("ไม่พบชีต HistoricalResults (ต้องรัน Historical_1_Create ก่อน)");
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("ระบบกำลังบันทึกข้อมูลอื่นอยู่ กรุณาลองใหม่อีกครั้ง");
+  const log = [];
+  try {
+    const lastCol = sheet.getLastColumn();
+    const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map((h) => String(h).trim());
+    if (headers.indexOf("SubjectType") !== -1) {
+      log.push("มีคอลัมน์ SubjectType อยู่แล้ว — ไม่ทำอะไร");
+    } else {
+      sheet.getRange(1, lastCol + 1).setValue("SubjectType").setFontWeight("bold");
+      SpreadsheetApp.flush();
+      log.push("เพิ่มคอลัมน์ SubjectType ต่อท้ายแล้ว (คอลัมน์ที่ " + (lastCol + 1) + ") — ข้อมูลเดิม " + Math.max(0, sheet.getLastRow() - 1) + " แถวไม่ถูกแตะ");
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  try {
+    const data = SB_readMainSheet_("HistoricalResults");
+    const n = SB_rpc_("ws_replace", { p_table: "HistoricalResults", p_filter_col: null, p_filter_vals: null, p_rows: data.rows });
+    SB_saveTypes_("HistoricalResults", data.types);
+    log.push("Supabase: ส่ง " + n + " แถว");
+  } catch (e) {
+    log.push("ส่งไป Supabase ไม่สำเร็จ (ชีตปลอดภัย): " + e.message);
+  }
+  Logger.log(log.join("\n"));
+  return log;
+}

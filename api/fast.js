@@ -28,6 +28,7 @@ const DEFAULT_TABLES = {
   "getRegistrarTeacherProgressOverview|": ["GradingPeriods", "Users", "TeachingAssignments", "GradeComponents", "GradeSubComponents", "SemesterSubmissions"],
   "getCurriculumPageData|": ["CurriculumYears"], // หลักสูตรรายปี (19 ธ.ค. 2569)
   "getHistoricalEntryPageData|": ["CurriculumYears", "HistoricalResults"], // ผลการเรียนย้อนหลัง (19 ธ.ค. 2569)
+  "getHistoricalStudentPageData|": ["CurriculumYears", "HistoricalResults"], // ผลย้อนหลังรายคน (19 ธ.ค. 2569)
 };
 
 function cfg() {
