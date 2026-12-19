@@ -20,7 +20,7 @@ const FAST_API_URL = "/api/fast";
 // - เว็บจริง: ทุกคำสั่งใน FAST_ACTIONS ใช้ FAST_PROD_MODE และไม่แสดงป้าย
 //   "shadow" = ครูเห็นผลจาก Apps Script เหมือนเดิม 100% ทางด่วนทำงานเบื้องหลังเพื่อเก็บผลเทียบ
 //   เปิดทางด่วนจริง: เปลี่ยนเป็น "fastcheck" | ถอยกลับทั้งหมด: เปลี่ยนเป็น "off"
-const FAST_PROD_MODE = "shadow";
+const FAST_PROD_MODE = "fastcheck"; // 19 ธ.ค. 2569: เปิดทางด่วนจริง (FastAudit 3,558 กรณีตรงกันหมด) — ถอยกลับ: "shadow" หรือ "off"
 const FAST_IS_PREVIEW = (function () {
   try {
     return String(window.location.hostname).indexOf("-git-supabase-preview-") !== -1;
