@@ -10,6 +10,7 @@ let selectedYearId = ""; // ปีที่กำลังดู ("" = ปีป
 let isCurrentYearSelected = true;
 let curriculumYears = []; // [{AcademicYearID, Year, IsCurrent}]
 let curriculumCountByYear = {};
+let selectedSubjectIds = new Set(); // ติ๊กเลือกหลายวิชา (19 ธ.ค. 2569)
 let importPreviewResults = []; // [{ row, error }] ผลตรวจสอบไฟล์ที่นำเข้าล่าสุด
 
 const VALID_SUBJECT_TYPES = ["พื้นฐาน", "เพิ่มเติม", "กิจกรรมพัฒนาผู้เรียน"];
@@ -44,6 +45,29 @@ document.addEventListener("DOMContentLoaded", function () {
     loadSubjects();
   });
   document.getElementById("copyCurriculumBtn").addEventListener("click", handleCopyCurriculum);
+
+  // ติ๊กเลือกหลายวิชา / ล้างหลักสูตรทั้งปี
+  document.getElementById("subjectTableBody").addEventListener("change", function (e) {
+    if (!e.target.classList.contains("subject-check")) return;
+    if (e.target.checked) selectedSubjectIds.add(e.target.value);
+    else selectedSubjectIds.delete(e.target.value);
+    updateBulkBar();
+  });
+  document.getElementById("checkAllSubjects").addEventListener("change", function () {
+    document.querySelectorAll(".subject-check").forEach((cb) => {
+      cb.checked = this.checked;
+      if (cb.checked) selectedSubjectIds.add(cb.value);
+      else selectedSubjectIds.delete(cb.value);
+    });
+    updateBulkBar();
+  });
+  document.getElementById("bulkClearBtn").addEventListener("click", function () {
+    selectedSubjectIds.clear();
+    document.querySelectorAll(".subject-check").forEach((cb) => (cb.checked = false));
+    updateBulkBar();
+  });
+  document.getElementById("bulkRemoveBtn").addEventListener("click", handleBulkRemove);
+  document.getElementById("clearYearBtn").addEventListener("click", handleClearYear);
 
   // นำเข้ารายวิชาจากไฟล์เทมเพลต
   document.getElementById("importSubjectBtn").addEventListener("click", openImportModal);
@@ -83,13 +107,13 @@ function updateSubGroupOptions(selectedValue) {
 
 async function loadSubjects() {
   const tbody = document.getElementById("subjectTableBody");
-  tbody.innerHTML = `<tr><td colspan="8" class="text-center text-gray-400 py-6">กำลังโหลดข้อมูล...</td></tr>`;
+  tbody.innerHTML = `<tr><td colspan="9" class="text-center text-gray-400 py-6">กำลังโหลดข้อมูล...</td></tr>`;
 
   try {
     const result = await callApi("getCurriculumPageData", { academicYearId: selectedYearId });
 
     if (result.status !== "success") {
-      tbody.innerHTML = `<tr><td colspan="8" class="text-center text-red-500 py-6">${result.message}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" class="text-center text-red-500 py-6">${result.message}</td></tr>`;
       return;
     }
 
@@ -101,10 +125,13 @@ async function loadSubjects() {
     renderYearSelect();
 
     allSubjects = d.subjects || [];
+    selectedSubjectIds.clear();
+    updateBulkBar();
+    document.getElementById("clearYearBtn").classList.toggle("hidden", isCurrentYearSelected || allSubjects.length === 0);
     renderEmptyCurriculumPanel();
     renderSubjectTable(allSubjects);
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="8" class="text-center text-red-500 py-6">เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center text-red-500 py-6">เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ</td></tr>`;
   }
 }
 
@@ -180,7 +207,7 @@ function renderSubjectTable(subjects) {
   const tbody = document.getElementById("subjectTableBody");
 
   if (subjects.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" class="text-center text-gray-400 py-6">ไม่พบข้อมูลรายวิชา</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center text-gray-400 py-6">ไม่พบข้อมูลรายวิชา</td></tr>`;
     return;
   }
 
@@ -188,6 +215,7 @@ function renderSubjectTable(subjects) {
     .map(
       (s) => `
     <tr class="border-b border-gray-100">
+      <td class="pl-4 pr-1 py-3 text-center"><input type="checkbox" class="subject-check w-4 h-4 accent-[#268244]" value="${s.SubjectID}" ${selectedSubjectIds.has(String(s.SubjectID)) ? "checked" : ""}></td>
       <td class="px-4 py-3 font-medium text-wsecondary">${s.SubjectID}</td>
       <td class="px-4 py-3 text-gray-700">${s.SubjectName}</td>
       <td class="px-4 py-3 text-gray-600">${s.SubjectType}</td>
@@ -202,6 +230,82 @@ function renderSubjectTable(subjects) {
     </tr>`
     )
     .join("");
+  updateBulkBar();
+}
+
+function updateBulkBar() {
+  const n = selectedSubjectIds.size;
+  document.getElementById("bulkBar").classList.toggle("hidden", n === 0);
+  document.getElementById("bulkCount").textContent = n;
+  document.getElementById("bulkRemoveLabel").textContent = isCurrentYearSelected ? "ลบที่เลือก" : "เอาออกที่เลือก";
+  const boxes = document.querySelectorAll(".subject-check");
+  const checked = document.querySelectorAll(".subject-check:checked").length;
+  const all = document.getElementById("checkAllSubjects");
+  all.checked = boxes.length > 0 && checked === boxes.length;
+  all.indeterminate = checked > 0 && checked < boxes.length;
+}
+
+async function handleBulkRemove() {
+  const ids = Array.from(selectedSubjectIds);
+  if (ids.length === 0) return;
+  const verb = isCurrentYearSelected ? "ลบ" : "เอาออก";
+  const confirmResult = await Swal.fire({
+    icon: "warning",
+    title: `ยืนยันการ${verb} ${ids.length} วิชา`,
+    html:
+      (isCurrentYearSelected
+        ? `ลบรายวิชาที่เลือกออกจากระบบ (ปีปัจจุบัน ${yearLabelOf(selectedYearId)}) — ข้อมูลนี้ไม่สามารถกู้คืนได้`
+        : `เอารายวิชาที่เลือกออกจากหลักสูตรปี ${yearLabelOf(selectedYearId)} (ไม่กระทบปีอื่น)`) +
+      `<br><span class="text-xs text-gray-500">วิชาที่มีข้อมูลผูกอยู่ (คะแนน ผลการเรียน การมอบหมายสอน ฯลฯ) จะถูกข้ามและแจ้งให้ทราบ</span>`,
+    showCancelButton: true,
+    confirmButtonText: verb,
+    cancelButtonText: "ยกเลิก",
+    confirmButtonColor: "#dc2626",
+  });
+  if (!confirmResult.isConfirmed) return;
+
+  const result = await callApi("removeCurriculumSubjectsBulk", { academicYearId: selectedYearId, subjectIds: ids });
+  const d = result.data || {};
+  if (isCurrentYearSelected && d.removed && d.removed.length) clearApiCache("getSubjects");
+  Swal.fire({
+    icon: result.status === "success" ? (d.skipped && d.skipped.length ? "warning" : "success") : "error",
+    title: result.status === "success" ? `${verb}แล้ว` : "ไม่สำเร็จ",
+    text: result.message,
+    confirmButtonColor: "#268244",
+  });
+  loadSubjects();
+}
+
+async function handleClearYear() {
+  const label = yearLabelOf(selectedYearId);
+  const confirmResult = await Swal.fire({
+    icon: "warning",
+    title: `ล้างหลักสูตรปี ${label} ทั้งหมด`,
+    html: `รายวิชาทั้ง ${allSubjects.length} วิชาของหลักสูตรปี ${label} จะถูกเอาออก (ปีอื่นไม่กระทบ) แล้วคัดลอกหรือนำเข้าใหม่ได้<br><span class="text-xs text-gray-500">ทำได้เฉพาะเมื่อปีนี้ยังไม่มีข้อมูลใดผูกกับรายวิชา เช่น ผลการเรียนย้อนหลัง</span>`,
+    input: "text",
+    inputPlaceholder: `พิมพ์ ${label} เพื่อยืนยัน`,
+    showCancelButton: true,
+    confirmButtonText: "ล้างหลักสูตร",
+    cancelButtonText: "ยกเลิก",
+    confirmButtonColor: "#dc2626",
+    preConfirm: (v) => {
+      if (String(v || "").trim() !== String(label)) {
+        Swal.showValidationMessage(`กรุณาพิมพ์ ${label} ให้ตรง`);
+        return false;
+      }
+      return true;
+    },
+  });
+  if (!confirmResult.isConfirmed) return;
+
+  const result = await callApi("clearCurriculumYear", { academicYearId: selectedYearId });
+  Swal.fire({
+    icon: result.status === "success" ? "success" : "error",
+    title: result.status === "success" ? "ล้างหลักสูตรแล้ว" : "ไม่สำเร็จ",
+    text: result.message,
+    confirmButtonColor: "#268244",
+  });
+  loadSubjects();
 }
 
 function handleSearch() {
