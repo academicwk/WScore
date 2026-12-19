@@ -140,6 +140,14 @@ const MENU_CONFIG = [
     href: "historical-results-manage.html",
   },
   {
+    // ผลการเรียนย้อนหลังรายคน (นักเรียนย้ายมา) (19 ธ.ค. 2569)
+    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    group: "บันทึกผลการประเมิน",
+    icon: "fa-user-clock",
+    label: "ผลการเรียนย้อนหลัง (รายคน)",
+    href: "historical-student-manage.html",
+  },
+  {
     // ยังไม่ได้สร้างหน้านี้ (จะทำในอนาคต) — 27 ก.ย. 2569
     roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
     group: "บันทึกผลการประเมิน",

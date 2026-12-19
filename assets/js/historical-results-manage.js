@@ -160,7 +160,7 @@ function renderGrid() {
         </td>
         <td class="px-2 py-1 sticky left-14 bg-white z-10 whitespace-nowrap">
           <span class="text-gray-400 text-xs">${escapeHtml(st.classLabel)} เลขที่ ${escapeHtml(st.studentNumber)}</span>
-          <span class="text-gray-700 ml-1">${escapeHtml(st.fullName)}</span>
+          <a href="historical-student-manage.html?studentId=${encodeURIComponent(st.studentId)}" class="text-gray-700 ml-1 hover:text-wprimary hover:underline" title="บันทึกรายคน">${escapeHtml(st.fullName)}</a>
           <span class="text-gray-400 text-[10px] ml-1">(${escapeHtml(st.studentId)})</span>
           ${notes.length ? `<div class="text-[10px] text-amber-600">${notes.join(" · ")}</div>` : ""}
         </td>
