@@ -2548,10 +2548,40 @@ function histYearOptions_(info, currentGradeLevel) {
   return out;
 }
 
+// ลำดับรายวิชาแบบ ปพ.1 (20 ธ.ค. 2569): พื้นฐาน → เพิ่มเติม → กิจกรรมพัฒนาผู้เรียน
+// ในแต่ละประเภทเรียงกลุ่มสาระ: ไทย คณิต วิทย์ สังคม สุขศึกษา/พลศึกษา ศิลปะ การงาน ภาษาต่างประเทศ (ดูจากอักษรนำหน้ารหัสวิชา) แล้วตามรหัสวิชา
+// กิจกรรม: แนะแนว → ลูกเสือ/เนตรนารี/ยุวกาชาด → ชุมนุม → เพื่อสังคมและสาธารณประโยชน์
+const PP1_TYPE_ORDER = { "พื้นฐาน": 0, "เพิ่มเติม": 1, "กิจกรรมพัฒนาผู้เรียน": 2 };
+const PP1_GROUP_ORDER = { "ท": 1, "ค": 2, "ว": 3, "ส": 4, "พ": 5, "ศ": 6, "ง": 7, "อ": 8, "จ": 8, "ญ": 8, "ฝ": 8, "ซ": 8, "ร": 8, "ม": 8 };
+function pp1ActivityRank_(name) {
+  const n = String(name || "");
+  if (n.indexOf("แนะแนว") !== -1) return 1;
+  if (/ลูกเสือ|เนตรนารี|ยุวกาชาด|ผู้บำเพ็ญ/.test(n)) return 2;
+  if (n.indexOf("ชุมนุม") !== -1) return 3;
+  if (/สังคม|สาธารณประโยชน์/.test(n)) return 4;
+  return 5;
+}
+function pp1SubjectCompare_(a, b) {
+  const ta = PP1_TYPE_ORDER[String(a.SubjectType).trim()];
+  const tb = PP1_TYPE_ORDER[String(b.SubjectType).trim()];
+  const t = (ta === undefined ? 9 : ta) - (tb === undefined ? 9 : tb);
+  if (t) return t;
+  if (String(a.SubjectType).trim() === "กิจกรรมพัฒนาผู้เรียน") {
+    const r = pp1ActivityRank_(a.SubjectName) - pp1ActivityRank_(b.SubjectName);
+    if (r) return r;
+  } else {
+    const ga = PP1_GROUP_ORDER[String(a.SubjectID).trim().charAt(0)] || 9;
+    const gb = PP1_GROUP_ORDER[String(b.SubjectID).trim().charAt(0)] || 9;
+    if (ga !== gb) return ga - gb;
+  }
+  const c = String(a.SubjectID).localeCompare(String(b.SubjectID), "th", { numeric: true });
+  return c || (Number(a.OrderIndex) || 0) - (Number(b.OrderIndex) || 0);
+}
+
 function histCurriculumSubjects_(academicYearId, gradeLevel) {
   return getCurriculumRowsForYear_(academicYearId)
     .filter((r) => String(r.GradeLevel).trim() === String(gradeLevel).trim())
-    .sort((a, b) => (Number(a.OrderIndex) || 0) - (Number(b.OrderIndex) || 0))
+    .sort(pp1SubjectCompare_)
     .map((r) => ({
       subjectId: String(r.SubjectID),
       subjectName: String(r.SubjectName),
