@@ -6430,6 +6430,7 @@ function handleSaveStudentScores(body) {
     const keyIdx = keyNames.map((n) => colIndex[n]);
     const kMin = Math.min.apply(null, keyIdx);
     const kMax = Math.max.apply(null, keyIdx);
+    const keyBlock = dataRowCount > 0 ? sheet.getRange(2, kMin + 1, dataRowCount, kMax - kMin + 1).getValues() : [];
     const kScoreId = colIndex.ScoreID - kMin;
     const kStudent = colIndex.StudentID - kMin;
     const kClass = colIndex.ClassID - kMin;
@@ -6442,49 +6443,9 @@ function handleSaveStudentScores(body) {
     const wantYear = String(academicYearId);
     const wantSem = String(semester);
 
-    // 19 ธ.ค. 2569 (ระยะ 3-ก): ชีตคะแนนแยกไฟล์แล้ว -> อ่านคอลัมน์ ClassID ทั้งชีต "คอลัมน์เดียว" (ข้อมูลสด ไม่พึ่งแคช)
-    // แล้วอ่านคอลัมน์กรองเฉพาะแถวของห้องนี้ แทนการอ่าน 6 คอลัมน์ทั้งชีต (~26,000 แถว ~2.5 วิ)
-    // keyBlock กลายเป็น array เว้นช่อง: มีค่าเฉพาะแถวของห้องนี้ + แถวสุดท้าย (ส่วนอื่นของฟังก์ชันใช้แค่แถวเหล่านี้)
-    // เลข ScoreID สูงสุดในชีตไม่ต้องสแกนทั้งชีต เพราะ allocateScoreIdStart ใช้ตัวนับ SCORE_ID_SEQ เป็นหลักเมื่อแยกชีตแล้ว
-    // สวิตช์แยกชีตปิด = อ่านทั้งชีตแบบเดิมทุกประการ
-    let keyBlock;
-    let scanRows; // ดัชนี r (= เลขแถว - 2) ที่ต้องตรวจในลูปด้านล่าง
-    if (SCORES_PARTITION_ENABLED && dataRowCount > 0) {
-      keyBlock = new Array(dataRowCount);
-      const classCol = sheet.getRange(2, colIndex.ClassID + 1, dataRowCount, 1).getValues();
-      const classRowNums = [];
-      for (let r = 0; r < classCol.length; r++) {
-        if (String(classCol[r][0]) === String(classId)) classRowNums.push(r + 2);
-      }
-      const keyWidth = kMax - kMin + 1;
-      const blocks = [];
-      groupConsecutiveRows(classRowNums).forEach((run) => {
-        const lb = blocks[blocks.length - 1];
-        if (lb && run[0] - lb.end - 1 <= SCORE_INDEX_MERGE_GAP) {
-          if (run[1] > lb.end) lb.end = run[1];
-          lb.runs.push(run);
-        } else {
-          blocks.push({ start: run[0], end: run[1], runs: [run] });
-        }
-      });
-      blocks.forEach((b) => {
-        const vals = sheet.getRange(b.start, kMin + 1, b.end - b.start + 1, keyWidth).getValues();
-        b.runs.forEach((run) => {
-          for (let rn = run[0]; rn <= run[1]; rn++) keyBlock[rn - 2] = vals[rn - b.start];
-        });
-      });
-      if (!keyBlock[dataRowCount - 1]) keyBlock[dataRowCount - 1] = sheet.getRange(lastRow, kMin + 1, 1, keyWidth).getValues()[0];
-      scanRows = classRowNums.map((rn) => rn - 2);
-    } else {
-      keyBlock = dataRowCount > 0 ? sheet.getRange(2, kMin + 1, dataRowCount, kMax - kMin + 1).getValues() : [];
-      scanRows = null;
-    }
-
     let maxScoreNum = 0;
     const matchedRows = []; // เลขแถวจริงในชีต (1-based รวม header) เรียงจากน้อยไปมาก
-    const scanCount = scanRows ? scanRows.length : keyBlock.length;
-    for (let si = 0; si < scanCount; si++) {
-      const r = scanRows ? scanRows[si] : si;
+    for (let r = 0; r < keyBlock.length; r++) {
       const row = keyBlock[r];
       const m = /^SCR(\d+)$/.exec(String(row[kScoreId] || ""));
       if (m) {
@@ -6503,7 +6464,7 @@ function handleSaveStudentScores(body) {
       }
     }
     const tKeys = Date.now();
-    perfMark("save.readKeys(" + dataRowCount + (scanRows ? ",class=" + scanRows.length : "") + ")", tStart);
+    perfMark("save.readKeys(" + dataRowCount + ")", tStart);
 
     // ===== ทดลองวัด (อ่านอย่างเดียว ไม่เปลี่ยนผลการบันทึก) 12 ธ.ค. 2569 =====
     // วัดว่าการค้นแถวของห้องด้วย TextFinder + อ่านเฉพาะแถวนั้น เร็วกว่าและได้ผลตรงกับการอ่านทั้งชีตหรือไม่
