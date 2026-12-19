@@ -48,12 +48,20 @@ function renderYearTable(years) {
             : `<span class="text-xs text-gray-400">-</span>`
         }
       </td>
-      <td class="px-4 py-3 text-right">
-        ${
-          isCurrent
-            ? ""
-            : `<button onclick="setCurrentYear('${y.AcademicYearID}')" class="text-xs font-medium text-wprimary hover:underline">ตั้งเป็นปีปัจจุบัน</button>`
-        }
+      <td class="px-4 py-3 text-right whitespace-nowrap">
+        <div class="inline-flex items-center gap-3">
+          ${
+            isCurrent
+              ? ""
+              : `<button onclick="setCurrentYear('${y.AcademicYearID}')" class="text-xs font-medium text-wprimary hover:underline">ตั้งเป็นปีปัจจุบัน</button>`
+          }
+          <button onclick="openEditYearModal('${y.AcademicYearID}', '${toDateInputValue(y.StartDate)}', '${toDateInputValue(y.EndDate)}', '${y.Year}')" class="text-xs font-medium text-blue-600 hover:underline"><i class="fa-solid fa-pen-to-square mr-1"></i>แก้ไขวันที่</button>
+          ${
+            isCurrent
+              ? ""
+              : `<button onclick="deleteYear('${y.AcademicYearID}', '${y.Year}')" class="text-xs font-medium text-red-600 hover:underline"><i class="fa-solid fa-trash-can mr-1"></i>ลบ</button>`
+          }
+        </div>
       </td>
     </tr>`;
     })
@@ -121,6 +129,79 @@ async function openAddYearModal() {
 
   if (result.status === "success") {
     Swal.fire({ icon: "success", title: "เพิ่มสำเร็จ", confirmButtonColor: "#268244", timer: 1200, showConfirmButton: false });
+    loadAcademicYears();
+  } else {
+    Swal.fire({ icon: "error", title: "ไม่สำเร็จ", text: result.message, confirmButtonColor: "#268244" });
+  }
+}
+
+// แปลงค่าวันที่จากชีต (Date/ข้อความ) เป็นรูปแบบ yyyy-mm-dd สำหรับช่อง input type=date (ใช้เวลาไทย)
+function toDateInputValue(value) {
+  if (!value) return "";
+  const s = String(value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const date = new Date(value);
+  if (isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
+}
+
+async function openEditYearModal(academicYearId, startDate, endDate, yearLabel) {
+  const { value: formValues } = await Swal.fire({
+    title: "แก้ไขวันที่ ปีการศึกษา " + yearLabel,
+    html:
+      `<label class="block text-left text-sm text-gray-600 mt-2 mx-8">วันเริ่มต้น</label>` +
+      `<input id="swal-edit-start" type="date" class="swal2-input" value="${startDate}">` +
+      `<label class="block text-left text-sm text-gray-600 mt-2 mx-8">วันสิ้นสุด</label>` +
+      `<input id="swal-edit-end" type="date" class="swal2-input" value="${endDate}">`,
+    focusConfirm: false,
+    showCancelButton: true,
+    confirmButtonText: "บันทึก",
+    cancelButtonText: "ยกเลิก",
+    confirmButtonColor: "#268244",
+    preConfirm: () => {
+      const start = document.getElementById("swal-edit-start").value;
+      const end = document.getElementById("swal-edit-end").value;
+      if (!start || !end) {
+        Swal.showValidationMessage("กรุณากรอกข้อมูลให้ครบถ้วน");
+        return false;
+      }
+      if (start >= end) {
+        Swal.showValidationMessage("วันสิ้นสุดต้องอยู่หลังวันเริ่มต้น");
+        return false;
+      }
+      return { academicYearId, startDate: start, endDate: end };
+    },
+  });
+
+  if (!formValues) return;
+
+  const result = await callApi("updateAcademicYear", formValues);
+
+  if (result.status === "success") {
+    Swal.fire({ icon: "success", title: "บันทึกสำเร็จ", confirmButtonColor: "#268244", timer: 1200, showConfirmButton: false });
+    loadAcademicYears();
+  } else {
+    Swal.fire({ icon: "error", title: "ไม่สำเร็จ", text: result.message, confirmButtonColor: "#268244" });
+  }
+}
+
+async function deleteYear(academicYearId, yearLabel) {
+  const confirmResult = await Swal.fire({
+    icon: "warning",
+    title: "ยืนยันการลบ",
+    text: "ต้องการลบปีการศึกษา " + yearLabel + " ใช่หรือไม่ (ลบได้เฉพาะปีที่ยังไม่มีข้อมูลใดผูกอยู่)",
+    showCancelButton: true,
+    confirmButtonText: "ลบ",
+    cancelButtonText: "ยกเลิก",
+    confirmButtonColor: "#dc2626",
+  });
+
+  if (!confirmResult.isConfirmed) return;
+
+  const result = await callApi("deleteAcademicYear", { academicYearId });
+
+  if (result.status === "success") {
+    Swal.fire({ icon: "success", title: "ลบสำเร็จ", confirmButtonColor: "#268244", timer: 1200, showConfirmButton: false });
     loadAcademicYears();
   } else {
     Swal.fire({ icon: "error", title: "ไม่สำเร็จ", text: result.message, confirmButtonColor: "#268244" });

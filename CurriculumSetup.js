@@ -1,0 +1,148 @@
+// =====================================================================
+// CurriculumSetup.js — ขั้นที่ 1 ของ "หลักสูตรรายปี" (19 ธ.ค. 2569)
+//
+// สร้างชีตใหม่ "CurriculumYears" (ปีไหนเปิดสอนวิชาอะไร) แล้วใส่หลักสูตรปีเริ่มต้น
+// = ทุกวิชาในชีต Subjects ตอนนี้ (ช่องชื่อ/ประเภท/กลุ่มสาระ/หน่วยกิต/ชั่วโมง/ระดับชั้น เว้นว่าง = ใช้ค่าจาก Subjects)
+//
+// ไม่แก้/ไม่ลบข้อมูลเดิมใดๆ ทั้งสิ้น (อ่าน Subjects, AcademicYears อย่างเดียว) และไม่ถูกเรียกจากหน้าเว็บ
+// รันด้วยมือจากหน้า Apps Script เท่านั้น:
+//   Curriculum_1_Preview        ดูว่าจะสร้างกี่แถว (อ่านอย่างเดียว)
+//   Curriculum_2_Create         สร้างชีต + เขียนแถว + ตรวจอ่านกลับ + ส่งสำเนาไป Supabase
+//                               (ถ้ามีชีต CurriculumYears อยู่แล้ว จะหยุดทันที ไม่เขียนทับ)
+//   Curriculum_3_PushSupabase   ส่งชีต CurriculumYears ไป Supabase ซ้ำ (ใช้เมื่อขั้นส่งใน _2_ ไม่สำเร็จ)
+// =====================================================================
+
+const CURRICULUM_SHEET = "CurriculumYears";
+const CURRICULUM_HEADERS = [
+  "CurriculumID", "AcademicYearID", "SubjectID",
+  "SubjectName", "SubjectType", "SubjectGroup", "Credit", "Hours", "GradeLevel",
+  "OrderIndex", "UpdatedBy", "UpdatedAt",
+];
+const CURRICULUM_START_YEAR = "2569";
+const CURRICULUM_GRADE_ORDER = ["ป.1", "ป.2", "ป.3", "ป.4", "ป.5", "ป.6"];
+
+// สร้างรายการแถวจากชีต Subjects (อ่านอย่างเดียว) — ใช้ร่วมกันทั้ง Preview และ Create
+function Curriculum_buildRows_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  const ySheet = ss.getSheetByName("AcademicYears");
+  if (!ySheet) throw new Error("ไม่พบชีต AcademicYears");
+  const yVals = ySheet.getDataRange().getValues();
+  const yIdCol = yVals[0].indexOf("AcademicYearID");
+  if (yIdCol === -1) throw new Error("ชีต AcademicYears ไม่มีคอลัมน์ AcademicYearID");
+  const yRow = yVals.slice(1).find((r) => String(r[yIdCol]).trim() === CURRICULUM_START_YEAR);
+  if (!yRow) throw new Error("ไม่พบปีการศึกษา " + CURRICULUM_START_YEAR + " ในชีต AcademicYears");
+  const yearValue = yRow[yIdCol]; // ใช้ชนิดเดียวกับในชีต AcademicYears
+
+  const sSheet = ss.getSheetByName("Subjects");
+  if (!sSheet) throw new Error("ไม่พบชีต Subjects");
+  const sVals = sSheet.getDataRange().getValues();
+  const h = sVals[0].map(String);
+  const idCol = h.indexOf("SubjectID");
+  const lvCol = h.indexOf("GradeLevel");
+  if (idCol === -1 || lvCol === -1) throw new Error("ชีต Subjects ไม่มีคอลัมน์ SubjectID/GradeLevel");
+
+  const seen = {};
+  const orderByLevel = {};
+  const countByLevel = {};
+  const problems = [];
+  const rows = [];
+  const now = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
+
+  sVals.slice(1).forEach((r, i) => {
+    if (!r.some((c) => c !== "" && c !== null)) return; // ข้ามแถวว่างทั้งแถว (แบบเดียวกับ getSheetData)
+    const sid = String(r[idCol]).trim();
+    const lv = String(r[lvCol]).trim();
+    if (!sid) { problems.push("แถว " + (i + 2) + ": รหัสวิชาว่าง"); return; }
+    if (seen[sid]) { problems.push("แถว " + (i + 2) + ": รหัสวิชาซ้ำ " + sid); return; }
+    seen[sid] = true;
+    orderByLevel[lv] = (orderByLevel[lv] || 0) + 1;
+    countByLevel[lv] = (countByLevel[lv] || 0) + 1;
+    rows.push([
+      CURRICULUM_START_YEAR + "-" + sid, yearValue, sid,
+      "", "", "", "", "", "",
+      orderByLevel[lv], "SYSTEM", now,
+    ]);
+  });
+
+  return { rows: rows, countByLevel: countByLevel, problems: problems, subjectCount: Object.keys(seen).length };
+}
+
+function Curriculum_summary_(b) {
+  const levels = CURRICULUM_GRADE_ORDER.concat(
+    Object.keys(b.countByLevel).filter((l) => CURRICULUM_GRADE_ORDER.indexOf(l) === -1)
+  );
+  return levels
+    .filter((l) => b.countByLevel[l])
+    .map((l) => l + " = " + b.countByLevel[l])
+    .join(", ");
+}
+
+function Curriculum_1_Preview() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const b = Curriculum_buildRows_();
+  const log = [];
+  log.push("ชีต " + CURRICULUM_SHEET + (ss.getSheetByName(CURRICULUM_SHEET) ? " มีอยู่แล้ว (ขั้นสร้างจะหยุด ไม่เขียนทับ)" : " ยังไม่มี (พร้อมสร้าง)"));
+  log.push("จะสร้าง " + b.rows.length + " แถว ของปี " + CURRICULUM_START_YEAR + " — " + Curriculum_summary_(b));
+  log.push(b.problems.length ? "พบปัญหา " + b.problems.length + " รายการ (ขั้นสร้างจะหยุด): " + b.problems.join(" ; ") : "ไม่พบปัญหา");
+  if (b.rows.length) log.push("ตัวอย่างแถวแรก: " + b.rows[0].join(" | "));
+  Logger.log(log.join("\n"));
+  return log;
+}
+
+function Curriculum_2_Create() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("ระบบกำลังบันทึกข้อมูลอื่นอยู่ กรุณาลองใหม่อีกครั้ง");
+  const log = [];
+  try {
+    if (ss.getSheetByName(CURRICULUM_SHEET)) {
+      throw new Error("มีชีต " + CURRICULUM_SHEET + " อยู่แล้ว — หยุด ไม่เขียนทับ");
+    }
+    const b = Curriculum_buildRows_();
+    if (b.problems.length) throw new Error("พบปัญหาในชีต Subjects — หยุด ไม่สร้าง: " + b.problems.join(" ; "));
+    if (!b.rows.length) throw new Error("ไม่พบรายวิชาในชีต Subjects — หยุด ไม่สร้าง");
+
+    const sheet = ss.insertSheet(CURRICULUM_SHEET, ss.getNumSheets());
+    // คอลัมน์รหัส (A = CurriculumID, C = SubjectID) เป็นข้อความเสมอ กันชีตแปลงรหัสเป็นตัวเลข/วันที่
+    // (B = AcademicYearID ใช้ชนิดเดียวกับชีต AcademicYears จึงไม่บังคับรูปแบบ)
+    sheet.getRange(1, 1, b.rows.length + 1, 1).setNumberFormat("@");
+    sheet.getRange(1, 3, b.rows.length + 1, 1).setNumberFormat("@");
+    sheet.getRange(1, 1, 1, CURRICULUM_HEADERS.length).setValues([CURRICULUM_HEADERS]).setFontWeight("bold");
+    sheet.getRange(2, 1, b.rows.length, CURRICULUM_HEADERS.length).setValues(b.rows);
+    sheet.setFrozenRows(1);
+    SpreadsheetApp.flush();
+
+    // ตรวจอ่านกลับ: จำนวนแถว + รหัสทุกแถวต้องตรง
+    const back = sheet.getRange(2, 1, b.rows.length, 3).getValues();
+    const bad = back.filter((r, i) => String(r[0]) !== String(b.rows[i][0]) || String(r[2]) !== String(b.rows[i][2]));
+    if (sheet.getLastRow() !== b.rows.length + 1 || bad.length) {
+      throw new Error("ตรวจอ่านกลับไม่ตรง (" + bad.length + " แถว) — ชีตที่สร้างยังอยู่ ให้แจ้ง Claude ก่อนทำอะไรต่อ");
+    }
+    log.push("สร้างชีต " + CURRICULUM_SHEET + " แล้ว " + b.rows.length + " แถว — ตรวจอ่านกลับตรงกันทุกแถว");
+    log.push("รายระดับชั้น: " + Curriculum_summary_(b));
+  } finally {
+    lock.releaseLock();
+  }
+
+  try {
+    log.push(Curriculum_3_PushSupabase(true));
+  } catch (e) {
+    log.push("ส่งไป Supabase ไม่สำเร็จ (ข้อมูลในชีตปลอดภัย): " + e.message + " — ให้รัน Curriculum_3_PushSupabase อีกครั้ง");
+  }
+  Logger.log(log.join("\n"));
+  return log;
+}
+
+function Curriculum_3_PushSupabase(quiet) {
+  if (!SB_TABLES[CURRICULUM_SHEET]) throw new Error("ยังไม่ได้เพิ่ม " + CURRICULUM_SHEET + " ใน SB_TABLES");
+  const data = SB_readMainSheet_(CURRICULUM_SHEET);
+  const n = SB_rpc_("ws_replace", { p_table: CURRICULUM_SHEET, p_filter_col: null, p_filter_vals: null, p_rows: data.rows });
+  SB_saveTypes_(CURRICULUM_SHEET, data.types);
+  const local = SB_localChecksum_(SB_TABLES[CURRICULUM_SHEET].cols, data.rows);
+  const remote = SB_remoteChecksum_(CURRICULUM_SHEET);
+  const ok = local.n === remote.n && local.s === remote.s;
+  const msg = "Supabase: ส่ง " + n + " แถว — ตรวจเทียบ " + (ok ? "ตรงกัน" : "ไม่ตรง (ชีต " + local.n + " / Supabase " + remote.n + ")");
+  if (quiet !== true) Logger.log(msg);
+  return msg;
+}
