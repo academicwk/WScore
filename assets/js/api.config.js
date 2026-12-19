@@ -608,3 +608,125 @@ function swrStartAutoRefresh(refreshFn) {
     if (!document.hidden && Date.now() - lastRun > 60 * 1000) run();
   });
 }
+
+// =====================================================================
+// รูปแบบหน้าต่างแจ้งเตือน (SweetAlert2) ให้เป็นแบบเดียวกับหน้าต่าง "กำลังบันทึกข้อมูล..." — 19 ธ.ค. 2569
+// ปรับที่นี่ที่เดียว มีผลทุกหน้า (ไฟล์นี้โหลดหลัง sweetalert2 ในทุกหน้า) — ไม่เปลี่ยนการทำงาน/ข้อความ/ปุ่มของหน้าต่างเดิม
+//  - กล่องขาวมุมมน เงาเข้ม พื้นหลังมืด + เบลอเล็กน้อย
+//  - ไอคอน Font Awesome ขนาดใหญ่ตามประเภท (สำเร็จ/ผิดพลาด/เตือน/ข้อมูล/คำถาม)
+//  - หน้าต่าง "กำลัง..." ใช้วงหมุนสีหลัก + ข้อความ "กรุณารอสักครู่..." + ตัวนับวินาที
+//  - toast (แจ้งเตือนมุมจอ) คงรูปแบบเดิม
+// =====================================================================
+(function wsSwalTheme() {
+  if (typeof Swal === "undefined" || Swal.__wsThemed) return;
+  Swal.__wsThemed = true;
+
+  const C = window.WSCORE_THEME_COLORS || { primary: "#268244", secondary: "#121363" };
+
+  const css = `
+    .swal2-container.swal2-backdrop-show:not(.swal2-top-end):not(.swal2-top-start):not(.swal2-bottom-end):not(.swal2-bottom-start) {
+      background: rgba(0,0,0,.4) !important; backdrop-filter: blur(1px);
+    }
+    .swal2-popup:not(.swal2-toast) {
+      border-radius: 1rem !important; box-shadow: 0 25px 50px -12px rgba(0,0,0,.25) !important;
+      padding: 1.75rem 1.5rem 1.5rem !important; font-family: 'Sarabun', sans-serif !important;
+    }
+    .swal2-popup:not(.swal2-toast) .swal2-title {
+      font-size: 1.125rem !important; font-weight: 700 !important; color: ${C.secondary} !important; padding-top: .75rem !important;
+    }
+    .swal2-popup:not(.swal2-toast) .swal2-html-container { font-size: .95rem !important; color: #4b5563 !important; }
+    .swal2-popup:not(.swal2-toast) .swal2-actions { margin-top: 1.25rem !important; gap: .25rem; }
+    .swal2-popup:not(.swal2-toast) .swal2-styled { border-radius: .75rem !important; padding: .55rem 1.4rem !important; font-weight: 600 !important; font-size: .95rem !important; }
+    .swal2-popup:not(.swal2-toast) .swal2-styled.swal2-cancel { background-color: #f3f4f6 !important; color: #374151 !important; }
+    .swal2-popup:not(.swal2-toast) .swal2-styled:focus { box-shadow: 0 0 0 3px rgba(38,130,68,.25) !important; }
+    .swal2-popup:not(.swal2-toast) .swal2-input, .swal2-popup:not(.swal2-toast) .swal2-select, .swal2-popup:not(.swal2-toast) .swal2-textarea {
+      border-radius: .75rem !important; font-family: 'Sarabun', sans-serif !important;
+    }
+    .swal2-icon.ws-swal-icon { border: none !important; width: auto !important; height: auto !important; margin: .25rem auto 0 !important; }
+    .swal2-icon.ws-swal-icon .swal2-icon-content { font-size: 3rem !important; }
+    .ws-swal-success { color: ${C.primary} !important; }
+    .ws-swal-error { color: #dc2626 !important; }
+    .ws-swal-warning { color: #f59e0b !important; }
+    .ws-swal-info { color: #2563eb !important; }
+    .ws-swal-question { color: ${C.primary} !important; }
+    .swal2-popup:not(.swal2-toast) .swal2-loader {
+      width: 3rem !important; height: 3rem !important; border-width: .3rem !important;
+      border-color: ${C.primary} transparent ${C.primary} transparent !important;
+    }
+    .swal2-popup:not(.swal2-toast) .swal2-actions:has(.swal2-loader[style*="flex"]) { margin-top: .5rem !important; }
+    #wsSwalWait { margin-top: .75rem; text-align: center; }
+  `;
+  const style = document.createElement("style");
+  style.id = "wsSwalThemeStyle";
+  style.textContent = css;
+  (document.head || document.documentElement).appendChild(style);
+
+  const ICONS = {
+    success: "fa-circle-check",
+    error: "fa-circle-xmark",
+    warning: "fa-triangle-exclamation",
+    info: "fa-circle-info",
+    question: "fa-circle-question",
+  };
+
+  const origFire = Swal.fire.bind(Swal);
+  Swal.fire = function (...args) {
+    try {
+      const oldWait = document.getElementById("wsSwalWait"); // Swal ใช้กล่องเดิมซ้ำ -> ลบข้อความรอของหน้าต่างก่อนหน้า
+      if (oldWait) oldWait.remove();
+    } catch (e) {}
+    try {
+      const opts = args[0];
+      if (args.length === 1 && opts && typeof opts === "object" && !Array.isArray(opts) && !opts.toast) {
+        const next = Object.assign({}, opts);
+        if (next.icon && ICONS[next.icon] && !next.iconHtml) {
+          next.iconHtml = `<i class="fa-solid ${ICONS[next.icon]}"></i>`;
+          const cc = Object.assign({}, next.customClass || {});
+          cc.icon = ((cc.icon || "") + " ws-swal-icon ws-swal-" + next.icon).trim();
+          next.customClass = cc;
+        }
+        if (next.confirmButtonColor === "#40BD68") next.confirmButtonColor = C.primary;
+        if (next.confirmButtonColor === "#d33") next.confirmButtonColor = "#dc2626";
+        return origFire(next);
+      }
+    } catch (e) {
+      // ถ้าปรับรูปแบบไม่ได้ ให้แสดงแบบเดิม
+    }
+    return origFire(...args);
+  };
+
+  // หน้าต่าง "กำลัง..." : ข้อความรอ + ตัวนับวินาที (หยุดเองเมื่อหน้าต่างปิด/เปลี่ยน)
+  let waitTimer = null;
+  const origShowLoading = Swal.showLoading.bind(Swal);
+  Swal.showLoading = function (...args) {
+    const r = origShowLoading(...args);
+    try {
+      const popup = Swal.getPopup && Swal.getPopup();
+      if (popup && !popup.classList.contains("swal2-toast")) {
+        let box = popup.querySelector("#wsSwalWait");
+        if (!box) {
+          box = document.createElement("div");
+          box.id = "wsSwalWait";
+          box.innerHTML =
+            '<p style="font-size:.875rem;color:#6b7280">กรุณารอสักครู่ อย่าปิดหรือออกจากหน้านี้</p>' +
+            '<p id="wsSwalElapsed" style="margin-top:.5rem;font-size:.75rem;color:#9ca3af"></p>';
+          popup.appendChild(box);
+        }
+        const startedAt = Date.now();
+        if (waitTimer) clearInterval(waitTimer);
+        waitTimer = setInterval(() => {
+          const el = document.getElementById("wsSwalElapsed");
+          if (!el || !Swal.isVisible() || !Swal.isLoading()) {
+            clearInterval(waitTimer);
+            waitTimer = null;
+            const b = document.getElementById("wsSwalWait");
+            if (b && Swal.isVisible() && !Swal.isLoading()) b.remove();
+            return;
+          }
+          el.textContent = "ผ่านไป " + Math.floor((Date.now() - startedAt) / 1000) + " วินาที";
+        }, 1000);
+      }
+    } catch (e) {}
+    return r;
+  };
+})();
