@@ -9257,7 +9257,7 @@ function setupSessionCleanupTrigger() {
 //   - กลุ่มสาระ = พื้นฐาน + เพิ่มเติม ตามอักษรตัวแรกของรหัสวิชา
 // เลขที่: รันต่อเนื่องตามปี พ.ศ. ที่ออก บันทึกในชีต Pt01Issues (สร้างด้วย Pt01_1_CreateLog ใน CurriculumSetup.js)
 // =====================================================================
-const PT01_TEMPLATE_FILE_ID = "19NGRPIbQn7u3C7RhDynrMi1X9jBF5Q3WPlMiduWJlS8"; // แม่แบบ A4 v2 (20 ธ.ค. 2569): Sarabun, กว้าง 936px, แถวรายวิชาปรับสูงอัตโนมัติ, ครุฑ 3 ซม.
+const PT01_TEMPLATE_FILE_ID = "1GG43iAqaqlJDAoSzgzIgAflJrCy-nhJRscp7CwkSTZ4"; // แม่แบบ A4 v2 (20 ธ.ค. 2569): Sarabun, กว้าง 936px, แถวรายวิชาปรับสูงอัตโนมัติ, ครุฑ 3 ซม.
 const PT01_LOG_SHEET = "Pt01Issues";
 const PT01_LOG_HEADERS = ["IssueID", "DocNo", "IssueYear", "StudentID", "StudentName", "ClassID", "GradeLevel", "IssueDate", "RegistrarName", "DirectorName", "Mode", "IssuedBy", "IssuedAt", "Status"];
 const PT01_THAI_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
@@ -9628,9 +9628,24 @@ function pt01UniformFontSize_(texts, colPx, baseSize) {
  * opts = { docNoText, issueDateText, registrarName, directorName, nameColPx, baseFontSize, colWidths, sheetWidthPx }
  */
 function fillPt01Sheet_(sheet, d, opts) {
-  const FIRST = 11;
-  const LAST = 34;
-  const cap = LAST - FIRST + 1;
+  // แม่แบบจัดหน้าเสร็จเอง (ความสูงแถว ขนาด/สไตล์ตัวอักษร ความกว้าง ครุฑ ที่ติดรูป) — โค้ดนี้ "ใส่ข้อมูลลงช่องเท่านั้น" ไม่ปรับรูปแบบ
+  // หาตำแหน่งจากข้อความหลัก (anchor) ในแม่แบบ จึงเพิ่ม/ลดจำนวนแถวรายวิชาในแม่แบบได้โดยไม่ต้องแก้โค้ด:
+  //   แถวหัวปี = แถวที่คอลัมน์ A ขึ้นต้น "ปีการศึกษา" · แถวรายวิชา = ถัดลงไปจนถึงแถวหัวกลุ่มสาระ (คอลัมน์ G ขึ้นต้น "กลุ่มสาระ")
+  //   ใต้หัวกลุ่มสาระ 9 แถว = กลุ่มสาระ (G-I) + สรุปซ้าย (A-C), แถวถัดไป = ตลอดช่วงชั้น · "ออกให้ ณ วันที่" (A) · "(ชื่อนายทะเบียน)" (B) · "(ชื่อผู้อำนวยการ)" (E)
+  const grid = sheet.getRange(1, 1, sheet.getMaxRows(), 9).getValues();
+  const find = (col, re, from) => {
+    for (let r = from || 0; r < grid.length; r++) if (re.test(String(grid[r][col] || ""))) return r + 1;
+    return 0;
+  };
+  const yearRow = find(0, /^ปีการศึกษา/, 8);
+  const grpRow = find(6, /^กลุ่มสาระ/, yearRow);
+  const dateRow = find(0, /^ออกให้ ณ วันที่/, grpRow);
+  const regRow = find(1, /^\(ชื่อนายทะเบียน\)/, grpRow);
+  const dirRow = find(4, /^\(ชื่อผู้อำนวยการ\)/, grpRow);
+  if (!yearRow || !grpRow || !dateRow || !regRow || !dirRow) throw new Error("แม่แบบ ปถ.01 ไม่ครบจุดอ้างอิง (หัวปี/หัวกลุ่มสาระ/วันที่/ชื่อผู้ลงนาม)");
+  const FIRST = yearRow + 1;
+  const cap = grpRow - FIRST;
+
   const colRows = d.columns.map((c) => {
     const out = [];
     if (c.basic.length) {
@@ -9643,21 +9658,10 @@ function fillPt01Sheet_(sheet, d, opts) {
     }
     return out;
   });
-  // จำนวนแถวรายวิชาตามจริง (อย่างน้อย 12): ไม่พอ -> แทรกแถว, เหลือ -> ลบแถวว่างทิ้ง แล้วปรับความสูงแถวให้เต็มหน้า A4 พอดี
-  const need = Math.max(12, ...colRows.map((x) => x.length));
-  const off = need - cap;
-  if (off > 0) sheet.insertRowsAfter(LAST, off);
-  else if (off < 0) sheet.deleteRows(FIRST + need, -off);
-  // ตัดคอลัมน์ส่วนเกินขวาตาราง (J ขึ้นไป) และแถวท้ายหน้าทิ้ง ไม่ให้นับเป็นพื้นที่พิมพ์ (ไม่งั้นเหลือขอบขวา/ล่างกว้าง)
-  if (sheet.getMaxColumns() > 9) sheet.deleteColumns(10, sheet.getMaxColumns() - 9);
-  if (sheet.getMaxRows() > 54 + off) sheet.deleteRows(55 + off, sheet.getMaxRows() - (54 + off));
-  const noMark = (t) => String(t || "").replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, "").length;
-  opts.rowChars = [];
-  for (let i = 0; i < need; i++) {
-    opts.rowChars.push(Math.max(0, ...colRows.map((rows) => (rows[i] && !rows[i].head ? noMark(rows[i].subjectId + " " + rows[i].subjectName) : 0))));
-  }
-  const fit = pt01FitPage_(sheet, FIRST, need, opts);
-  const rowH = fit.rowH;
+  const need = Math.max(...colRows.map((x) => x.length), 0);
+  // แถวรายวิชาในแม่แบบไม่พอ -> แทรกแถวต่อท้าย (ใช้รูปแบบแถวสุดท้าย) ตำแหน่งใต้ตารางเลื่อนตาม
+  const off = Math.max(0, need - cap);
+  if (off > 0) sheet.insertRowsAfter(grpRow - 1, off);
 
   pt01SetLabeled_(sheet.getRange("A1"), "เลขที่ ", opts.docNoText);
   if (opts.docTitle) sheet.getRange("A2").setValue(opts.docTitle);
@@ -9670,19 +9674,17 @@ function fillPt01Sheet_(sheet, d, opts) {
   pt01SetLabeled_(sheet.getRange("A8"), "มีสถานภาพทางการเรียนดังนี้ ", d.statusText);
 
   const yearHeads = d.columns.reduce((acc, c) => acc.concat(["ปีการศึกษา " + c.year + " ชั้น" + pt01GradeWord_(c.gradeNumber), "", ""]), []);
-  sheet.getRange(10, 1, 1, 9).setValues([yearHeads]);
+  sheet.getRange(yearRow, 1, 1, 9).setValues([yearHeads]);
 
-  // รายวิชา
-  const texts = [];
-  const nameCells = []; // เซลล์ชื่อวิชา (ย่อเฉพาะเซลล์ที่ยาวเกิน)
-  const headTexts = [yearHeads[0], yearHeads[3], yearHeads[6]]; // หัวปีไหลข้ามคอลัมน์ A-C ได้
+  // รายวิชา (ช่องที่เกินจำนวนวิชาของคอลัมน์นั้นเว้นว่าง)
+  const rows = Math.max(cap, need);
   const values = [];
   const weights = [];
-  for (let i = 0; i < need; i++) {
+  for (let i = 0; i < rows; i++) {
     const vRow = [];
     const wRow = [];
-    colRows.forEach((rows, ci) => {
-      const r = rows[i];
+    colRows.forEach((list) => {
+      const r = list[i];
       if (!r) {
         vRow.push("", "", "");
         wRow.push("normal", "normal", "normal");
@@ -9690,19 +9692,18 @@ function fillPt01Sheet_(sheet, d, opts) {
         vRow.push(r.head, "", "");
         wRow.push("bold", "normal", "normal");
       } else {
-        // เว้นวรรคแบบไม่ตัดบรรทัด (NBSP) ระหว่างรหัสกับชื่อ -> ชื่อยาวจะตัดที่ท้ายบรรทัด ไม่ดันชื่อลงบรรทัดใหม่ทั้งก้อนทิ้งรหัสไว้ลำพัง
-        const name = r.subjectId + "\u00A0" + r.subjectName;
-        nameCells.push({ row: FIRST + i, col: ci * 3 + 1, text: name });
-        vRow.push(name, r.hours, r.grade === "" ? "" : r.gradeNum !== null ? r.gradeNum : r.grade);
+        // เว้นวรรคแบบไม่ตัดบรรทัด (NBSP) ระหว่างรหัสกับชื่อ -> ชื่อยาวตัดที่ท้ายบรรทัด ไม่ดันชื่อลงบรรทัดใหม่ทั้งก้อน
+        vRow.push(r.subjectId + "\u00A0" + r.subjectName, r.hours, r.grade === "" ? "" : r.gradeNum !== null ? r.gradeNum : r.grade);
         wRow.push("normal", "normal", "normal");
       }
     });
     values.push(vRow);
     weights.push(wRow);
   }
-  sheet.getRange(FIRST, 1, need, 9).setValues(values).setFontWeights(weights);
+  sheet.getRange(FIRST, 1, rows, 9).setValues(values).setFontWeights(weights);
 
-  // ซ้ายล่าง: สรุปรายวิชาพื้นฐาน + แยกตามชั้นปี (แถว 36-44)
+  // ใต้ตาราง (ตำแหน่งเลื่อนตามแถวที่แทรก)
+  const g0 = grpRow + off; // แถวหัวกลุ่มสาระ
   const fmt = (x) => (x === null ? "" : x);
   const left = [];
   if (d.basicSummary.length) {
@@ -9713,61 +9714,24 @@ function fillPt01Sheet_(sheet, d, opts) {
   }
   while (left.length < 9) left.push(["", "", ""]);
   const left9 = left.slice(0, 9);
-  left9.forEach((r) => texts.push(r[0]));
-  const leftRange = sheet.getRange(36 + off, 1, 9, 3);
+  const leftRange = sheet.getRange(g0 + 1, 1, 9, 3);
   leftRange.setValues(left9);
   leftRange.setFontWeights(left9.map((r) => [/^ผลการเรียนเฉลี่ย(รายวิชาพื้นฐาน|แยกตามชั้นปี)$/.test(r[0]) ? "bold" : "normal", "normal", "normal"]));
-  sheet.getRange(36 + off, 2, 9, 1).setNumberFormat("0");
-  sheet.getRange(36 + off, 3, 9, 1).setNumberFormat("0.00");
+  sheet.getRange(g0 + 1, 2, 9, 1).setNumberFormat("0");
+  sheet.getRange(g0 + 1, 3, 9, 1).setNumberFormat("0.00");
 
-  // กลุ่มสาระ + ตลอดช่วงชั้น (H36:I45)
+  // กลุ่มสาระ 9 แถว + ตลอดช่วงชั้น (H-I) และป้ายหัว/ป้ายแถวสุดท้าย (G)
   const right = d.groups.map((x) => [x.hours || "", fmt(x.gpa)]);
   right.push([d.overall.hours || "", fmt(d.overall.gpa)]);
-  sheet.getRange(36 + off, 8, 10, 2).setValues(right);
-  sheet.getRange(36 + off, 8, 10, 1).setNumberFormat("0");
-  sheet.getRange(36 + off, 9, 10, 1).setNumberFormat("0.00");
-  const grpHead = "กลุ่มสาระการเรียนรู้ (" + d.blockLabel + ")";
-  sheet.getRange(35 + off, 7).setValue(grpHead);
-  sheet.getRange(35 + off, 8, 1, 2).setValues([["หน่วย\nน้ำหนักรวม", "ผลการ\nเรียนเฉลี่ย"]]);
-  // ตารางกลุ่มสาระ: ไม่มีเส้นแนวนอนด้านใน (เหลือเส้นใต้หัวตารางและเส้นเหนือแถวสุดท้าย)
-  sheet.getRange(36 + off, 7, 9, 3).setBorder(null, null, null, null, null, false);
-  sheet.getRange(9, 2, 1, 2).setValues([["เวลา/\nชั่วโมง", "ผลการ\nเรียน"]]);
-  sheet.getRange(9, 5, 1, 2).setValues([["เวลา/\nชั่วโมง", "ผลการ\nเรียน"]]);
-  sheet.getRange(9, 8, 1, 2).setValues([["เวลา/\nชั่วโมง", "ผลการ\nเรียน"]]);
-  sheet.getRange(45 + off, 7).setValue(d.overall.label);
-  texts.push(d.overall.label);
+  sheet.getRange(g0 + 1, 8, 10, 2).setValues(right);
+  sheet.getRange(g0 + 1, 8, 10, 1).setNumberFormat("0");
+  sheet.getRange(g0 + 1, 9, 10, 1).setNumberFormat("0.00");
+  sheet.getRange(g0, 7).setValue("กลุ่มสาระการเรียนรู้ (" + d.blockLabel + ")");
+  sheet.getRange(g0 + 10, 7).setValue(d.overall.label);
 
-  // ตัวอักษรทั้งเอกสารขนาดเดียวกัน (รวมหัวตาราง) ยกเว้นชื่อใบรับรอง 2 เท่า และรายวิชา/ข้อความที่ยาวเกินคอลัมน์ย่อเฉพาะเซลล์นั้น
-  const size = fit.size;
-  sheet.getRange(1, 1, 8, 9).setFontSize(size);
-  sheet.getRange(2, 1).setFontSize(size * 2).setHorizontalAlignment("center").setVerticalAlignment("middle"); // ชื่อใบรับรอง กึ่งกลางหน้า
-  sheet.getRange(9, 1, need + 2, 9).setFontSize(size).setVerticalAlignment("middle");
-  sheet.getRange(35 + off, 1, 20, 9).setFontSize(size).setVerticalAlignment("middle");
-  ["B9:C9", "E9:F9", "H9:I9"].forEach((a1) => sheet.getRange(a1).setTextRotation(0).setWrap(true).setHorizontalAlignment("center"));
-  sheet.getRange(35 + off, 7, 1, 3).setTextRotation(0).setWrap(true).setHorizontalAlignment("center");
-  const shrink = (row, col, text, px) => {
-    const f = pt01FitSize_(text, px, size, 8);
-    if (f < size) sheet.getRange(row, col).setFontSize(f);
-  };
-  // ชื่อวิชา: ยาวเกินคอลัมน์ -> ตัดขึ้นบรรทัดใหม่ (ความสูงแถวเตรียมไว้ใน pt01FitPage_) ยาวเกิน 2 บรรทัดค่อยย่อเฉพาะเซลล์นั้น
-  sheet.getRange(11, 1, need, 9).setWrap(false);
-  nameCells.forEach((c) => {
-    const cell = sheet.getRange(c.row, c.col);
-    if (fit.lines[c.row - 11] > 1) cell.setWrap(true);
-    const f = pt01FitSize_(c.text, (opts.colWidths[c.col - 1] - 8) * 2 + 8, size, 8);
-    if (f < size) cell.setFontSize(f);
-  });
-  // หัวตาราง: เท่ากับตัวอักษรอื่นถ้าพอ ไม่พอย่อ
-  ["B9:C9", "E9:F9", "H9:I9"].forEach((a1) => sheet.getRange(a1).setFontSize(fit.hd.col));
-  sheet.getRange(35 + off, 8, 1, 2).setFontSize(fit.hd.grp);
-  headTexts.forEach((t, k) => shrink(10, k * 3 + 1, t, opts.colWidths[k * 3] + opts.colWidths[k * 3 + 1] + opts.colWidths[k * 3 + 2]));
-  left9.forEach((r, k) => shrink(36 + off + k, 1, r[0], opts.colWidths[0]));
-  shrink(45 + off, 7, d.overall.label, opts.colWidths[6]);
-  shrink(35 + off, 7, grpHead, opts.colWidths[6]);
-
-  sheet.getRange(47 + off, 1).setValue(opts.issueDateText);
-  sheet.getRange(51 + off, 2).setValue("(" + opts.registrarName + ")");
-  sheet.getRange(51 + off, 5).setValue("(" + opts.directorName + ")");
+  sheet.getRange(dateRow + off, 1).setValue(opts.issueDateText);
+  sheet.getRange(regRow + off, 2).setValue("(" + opts.registrarName + ")");
+  sheet.getRange(dirRow + off, 5).setValue("(" + opts.directorName + ")");
 }
 
 // พื้นที่พิมพ์ A4 (ขอบ 0.3 นิ้วทุกด้าน) เป็นพิกเซลจอ 96 dpi: กว้าง 7.67 นิ้ว สูง 11.09 นิ้ว
@@ -10034,8 +9998,7 @@ function handleGeneratePt01Report(body) {
     const ss = SpreadsheetApp.openById(copyFile.getId());
     const tpl = ss.getSheets()[0];
     const tplName = tpl.getName();
-    PT01_COL_WIDTHS.forEach((w, i) => tpl.setColumnWidth(i + 1, w)); // ก่อนคัดลอกเป็นแผ่นย่อย
-    const colWidths = PT01_COL_WIDTHS.slice();
+    const colWidths = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => tpl.getColumnWidth(c));
     const sheetWidthPx = colWidths.reduce((a, b) => a + b, 0);
     const nameColPx = colWidths[0];
     const baseFontSize = tpl.getRange(12, 1).getFontSize() || 14;
