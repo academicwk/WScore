@@ -39,6 +39,22 @@
         </div>
       </div>
 
+      <div id="latestStudentCard" class="bg-white rounded-xl shadow px-4 py-3 mb-4 flex items-center gap-3 border-l-4 border-wprimary">
+        <i class="fa-solid fa-id-card text-wprimary text-xl"></i>
+        <div class="text-sm text-gray-600">
+          <div>นักเรียนคนล่าสุด คือ <span id="latestStudentId" class="font-bold text-wsecondary text-base">-</span></div>
+          <div id="latestStudentNote" class="text-xs text-gray-400"></div>
+        </div>
+      </div>
+
+      <div id="missingDataCard" class="bg-white rounded-xl shadow px-4 py-3 mb-4">
+        <div class="text-sm font-medium text-gray-700 mb-2">
+          <i class="fa-solid fa-circle-exclamation text-amber-500 mr-1"></i>นักเรียนที่ยังไม่มีข้อมูล
+          <span class="text-xs font-normal text-gray-400">(เฉพาะสถานะกำลังศึกษา · กดเพื่อดูรายชื่อและแก้ไข)</span>
+        </div>
+        <div id="missingDataChips" class="flex flex-wrap gap-2"></div>
+      </div>
+
       <div class="bg-white rounded-xl shadow overflow-hidden">
         <div class="overflow-x-auto">
           <table class="w-full text-sm">

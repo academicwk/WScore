@@ -51,9 +51,95 @@ async function loadStudents() {
 
     allStudents = result.data;
     renderStudentTable(allStudents);
+    renderLatestStudent(allStudents);
+    renderMissingData(allStudents);
   } catch (err) {
     tbody.innerHTML = `<tr><td colspan="6" class="text-center text-red-500 py-6">เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ</td></tr>`;
   }
+}
+
+// การ์ด "นักเรียนคนล่าสุด": เลขประจำตัวมากที่สุดของนักเรียนทั้งหมด (ทุกสถานะ) ไว้ใช้เป็นจุดเริ่มนำเข้านักเรียนใหม่
+function renderLatestStudent(students) {
+  const idEl = document.getElementById("latestStudentId");
+  const noteEl = document.getElementById("latestStudentNote");
+  if (!idEl) return;
+  const list = (students || []).filter((s) => String(s.StudentID || "").trim() !== "");
+  if (!list.length) {
+    idEl.textContent = "-";
+    noteEl.textContent = "ยังไม่มีข้อมูลนักเรียน";
+    return;
+  }
+  const num = (s) => Number(String(s.StudentID).trim());
+  const allNumeric = list.every((s) => !isNaN(num(s)));
+  const latest = list.reduce((m, s) =>
+    (allNumeric ? num(s) > num(m) : String(s.StudentID) > String(m.StudentID)) ? s : m
+  );
+  idEl.textContent = String(latest.StudentID).trim();
+  noteEl.textContent = (latest.PrefixName || "") + (latest.FirstName || "") + " " + (latest.LastName || "") +
+    " · นักเรียนทั้งหมด " + list.length + " คน (รวมทุกสถานะ)";
+}
+
+// การ์ด "นักเรียนที่ยังไม่มีข้อมูล" (เฉพาะสถานะกำลังศึกษา) กดแล้วเห็นรายชื่อ กดชื่อเพื่อเปิดหน้าแก้ไข
+const MISSING_FIELDS = [
+  { key: "BirthDate", label: "วันเกิด" },
+  { key: "Religion", label: "ศาสนา" },
+  { key: "FatherName", label: "ชื่อ-สกุลบิดา" },
+  { key: "MotherName", label: "ชื่อ-สกุลมารดา" },
+  { key: "AdmissionDate", label: "วันที่เข้าศึกษา" },
+];
+
+function isBlankValue(v) {
+  return v === null || v === undefined || String(v).trim() === "";
+}
+
+function missingStudents(fieldKey) {
+  return allStudents.filter((s) => s.Status === "กำลังศึกษา" && isBlankValue(s[fieldKey]));
+}
+
+function renderMissingData(students) {
+  const box = document.getElementById("missingDataChips");
+  if (!box) return;
+  box.innerHTML = MISSING_FIELDS.map((f) => {
+    const n = missingStudents(f.key).length;
+    const cls = n
+      ? "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
+      : "bg-green-50 border-green-300 text-green-700 cursor-default";
+    return `<button type="button" ${n ? `onclick="showMissingList('${f.key}')"` : "disabled"} class="border rounded-lg px-3 py-1.5 text-sm transition ${cls}">
+      ${f.label} <span class="font-bold">${n ? "ยังไม่มี " + n + " คน" : "ครบแล้ว"}</span></button>`;
+  }).join("");
+}
+
+function escHtml(t) {
+  return String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function showMissingList(fieldKey) {
+  const f = MISSING_FIELDS.find((x) => x.key === fieldKey);
+  const list = missingStudents(fieldKey);
+  const rows = list
+    .map(
+      (s) => `<button type="button" data-id="${escHtml(s.StudentID)}" class="missing-item w-full flex items-center gap-3 text-left px-3 py-2 border-b border-gray-100 hover:bg-gray-50 text-sm">
+        <span class="font-medium text-wsecondary w-16">${escHtml(s.StudentID)}</span>
+        <span class="flex-1 text-gray-700">${escHtml(s.PrefixName)}${escHtml(s.FirstName)} ${escHtml(s.LastName)}</span>
+        <span class="text-wprimary text-xs">แก้ไข</span></button>`
+    )
+    .join("");
+  Swal.fire({
+    title: "ยังไม่มี" + f.label + " " + list.length + " คน",
+    html: `<div class="text-left max-h-80 overflow-y-auto border border-gray-100 rounded-lg">${rows}</div>`,
+    showConfirmButton: false,
+    showCloseButton: true,
+    width: 520,
+    didOpen: (el) => {
+      el.querySelectorAll(".missing-item").forEach((b) =>
+        b.addEventListener("click", () => {
+          const st = allStudents.find((x) => String(x.StudentID) === b.dataset.id);
+          Swal.close();
+          if (st) openStudentModal("edit", st);
+        })
+      );
+    },
+  });
 }
 
 function renderStudentTable(students) {
