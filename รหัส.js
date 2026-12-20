@@ -9246,10 +9246,10 @@ function setupSessionCleanupTrigger() {
 }
 // =====================================================================
 // ===== ปถ.01 (ปพ.7) ใบรับรองผลการเรียน — 20 ธ.ค. 2569 =====
-// แม่แบบ: ไฟล์ "ปถ.01.xlsx" ของผู้ใช้ (ชีต Template_Transcript) แปลงเป็น Google ชีต
+// แม่แบบ: สร้างใหม่ตามไฟล์ "ปถ.01.xlsx" ของผู้ใช้ ให้พอดี A4 (ฟอนต์ Sarabun ขนาดเดียวกันทั้งตาราง)
 //   A1 เลขที่ · A5/E5 ชื่อ/เลขประชาชน · A6/E6 เลขประจำตัว/วันเกิด · A7/E7 บิดา/มารดา · A8 สถานภาพ
-//   แถว 10 หัวปี (A/D/G) · แถว 11-27 รายวิชา (A ชื่อ, B ชั่วโมง, C เกรด / D-F / G-I)
-//   แถว 29-37 คอลัมน์ A-C สรุปรายวิชาพื้นฐาน + แยกชั้นปี · G28-I38 กลุ่มสาระ · C40 วันที่ออก · D48/F48 ผู้ลงนาม
+//   แถว 10 หัวปี (A/D/G) · แถว 11-34 รายวิชา 24 แถว (A ชื่อ, B ชั่วโมง, C เกรด / D-F / G-I)
+//   แถว 36-44 คอลัมน์ A-C สรุปรายวิชาพื้นฐาน + แยกชั้นปี · G35-I45 กลุ่มสาระ · A47 วันที่ออก · B51/E51 ผู้ลงนาม
 // กติกา (ตรวจกับตัวอย่างที่ผู้ใช้ทำมือ 16853 ตรงทุกค่า):
 //   - ช่วงชั้น ป.4-6 (หรือ ป.1-3) แสดง 3 ปี ปีปัจจุบันแสดงหัวปีอย่างเดียว
 //   - ใช้เฉพาะปีที่จบแล้ว (ผลใน HistoricalResults) ไม่รวมกิจกรรมพัฒนาผู้เรียน
@@ -9257,7 +9257,7 @@ function setupSessionCleanupTrigger() {
 //   - กลุ่มสาระ = พื้นฐาน + เพิ่มเติม ตามอักษรตัวแรกของรหัสวิชา
 // เลขที่: รันต่อเนื่องตามปี พ.ศ. ที่ออก บันทึกในชีต Pt01Issues (สร้างด้วย Pt01_1_CreateLog ใน CurriculumSetup.js)
 // =====================================================================
-const PT01_TEMPLATE_FILE_ID = "1dsLZ0A5SLEAHb9F5m1SeTVXorh60pCxi1PVnBKT1rvY";
+const PT01_TEMPLATE_FILE_ID = "16U4PBDlGgorb3yDld7XgvaGtX7gEd12YTWnlNOn3c-E"; // แม่แบบ A4 รุ่น 20 ธ.ค. 2569 (ฟอนต์ Sarabun, รายวิชา 24 แถว)
 const PT01_LOG_SHEET = "Pt01Issues";
 const PT01_LOG_HEADERS = ["IssueID", "DocNo", "IssueYear", "StudentID", "StudentName", "ClassID", "GradeLevel", "IssueDate", "RegistrarName", "DirectorName", "Mode", "IssuedBy", "IssuedAt", "Status"];
 const PT01_THAI_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
@@ -9531,13 +9531,30 @@ function pt01SetLabeled_(range, label, value) {
   range.setRichTextValue(rich.build());
 }
 
+// ขนาดตัวอักษรเดียวกันทั้งตาราง (20 ธ.ค. 2569): ปกติใช้ขนาดของแม่แบบ (14) ถ้ามีชื่อวิชา/ข้อความยาวเกินคอลัมน์ -> ย่อทั้งตารางเท่ากัน
+// ความกว้างตัวอักษรเฉลี่ย ~0.47 px ต่อ pt (วัดจาก PDF ฟอนต์ Sarabun ของ Google ชีต, ไม่นับสระบน/ล่าง/วรรณยุกต์)
+function pt01UniformFontSize_(texts, colPx, baseSize) {
+  const marks = /[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g;
+  let size = baseSize;
+  texts.forEach((t) => {
+    const n = String(t || "").replace(marks, "").length;
+    if (!n) return;
+    const fit = Math.floor(((colPx - 8) / (n * 0.47)) * 2) / 2;
+    if (fit < size) size = fit;
+  });
+  return Math.max(10, size);
+}
+
 /**
- * กรอกข้อมูล 1 คนลงแผ่นที่คัดลอกจากแม่แบบ
- * opts = { docNoText, issueDateText, registrarName, directorName, nameColPx }
+ * กรอกข้อมูล 1 คนลงแผ่นที่คัดลอกจากแม่แบบ (แม่แบบ A4 รุ่น 20 ธ.ค. 2569)
+ *   แถว 10 หัวปี (A/D/G) · แถว 11-34 รายวิชา 24 แถว (A ชื่อ, B ชั่วโมง, C เกรด / D-F / G-I)
+ *   แถว 35 หัวกล่องกลุ่มสาระ (G-I) · แถว 36-44 คอลัมน์ A-C สรุปรายวิชาพื้นฐาน + แยกชั้นปี
+ *   H36:I44 กลุ่มสาระ 9 กลุ่ม · แถว 45 ตลอดช่วงชั้น · A47 วันที่ออก · B51 นายทะเบียน · E51 ผู้อำนวยการ
+ * opts = { docNoText, issueDateText, registrarName, directorName, nameColPx, baseFontSize }
  */
 function fillPt01Sheet_(sheet, d, opts) {
   const FIRST = 11;
-  const LAST = 27;
+  const LAST = 34;
   const cap = LAST - FIRST + 1;
   const colRows = d.columns.map((c) => {
     const out = [];
@@ -9553,7 +9570,7 @@ function fillPt01Sheet_(sheet, d, opts) {
     return out;
   });
   const need = Math.max(cap, ...colRows.map((x) => x.length));
-  const off = need - cap;
+  const off = need - cap; // เกิน 24 แถว -> แทรกแถว (หน้ากระดาษย่อลงเล็กน้อย)
   if (off > 0) sheet.insertRowsAfter(LAST, off);
 
   pt01SetLabeled_(sheet.getRange("A1"), "เลขที่ ", opts.docNoText);
@@ -9565,44 +9582,37 @@ function fillPt01Sheet_(sheet, d, opts) {
   pt01SetLabeled_(sheet.getRange("E7"), "ชื่อ - สกุลมารดา ", d.student.motherName);
   pt01SetLabeled_(sheet.getRange("A8"), "มีสถานภาพทางการเรียนดังนี้ ", d.statusText);
 
-  // หัวปี แถว 10
-  sheet.getRange(10, 1, 1, 9).setValues([
-    d.columns.reduce((acc, c) => acc.concat(["ปีการศึกษา " + c.year + " ชั้น" + pt01GradeWord_(c.gradeNumber), "", ""]), []),
-  ]);
+  const yearHeads = d.columns.reduce((acc, c) => acc.concat(["ปีการศึกษา " + c.year + " ชั้น" + pt01GradeWord_(c.gradeNumber), "", ""]), []);
+  sheet.getRange(10, 1, 1, 9).setValues([yearHeads]);
 
   // รายวิชา
+  const texts = [yearHeads[0], yearHeads[3], yearHeads[6]];
   const values = [];
   const weights = [];
-  const sizes = [];
   for (let i = 0; i < need; i++) {
     const vRow = [];
     const wRow = [];
-    const sRow = [];
     colRows.forEach((rows) => {
       const r = rows[i];
       if (!r) {
         vRow.push("", "", "");
         wRow.push("normal", "normal", "normal");
-        sRow.push(20, 20, 20);
       } else if (r.head) {
         vRow.push(r.head, "", "");
         wRow.push("bold", "normal", "normal");
-        sRow.push(20, 20, 20);
       } else {
         const name = r.subjectId + " " + r.subjectName;
+        texts.push(name);
         vRow.push(name, r.hours, r.grade === "" ? "" : r.gradeNum !== null ? r.gradeNum : r.grade);
         wRow.push("normal", "normal", "normal");
-        sRow.push(fitFontSizeToColumnWidth(name, opts.nameColPx, 20), 20, 20);
       }
     });
     values.push(vRow);
     weights.push(wRow);
-    sizes.push(sRow);
   }
-  const body = sheet.getRange(FIRST, 1, need, 9);
-  body.setValues(values).setFontWeights(weights).setFontSizes(sizes);
+  sheet.getRange(FIRST, 1, need, 9).setValues(values).setFontWeights(weights);
 
-  // ซ้ายล่าง: สรุปรายวิชาพื้นฐาน + แยกตามชั้นปี (แถว 29-37)
+  // ซ้ายล่าง: สรุปรายวิชาพื้นฐาน + แยกตามชั้นปี (แถว 36-44)
   const fmt = (x) => (x === null ? "" : x);
   const left = [];
   if (d.basicSummary.length) {
@@ -9612,28 +9622,35 @@ function fillPt01Sheet_(sheet, d, opts) {
     d.yearAverages.forEach((s) => left.push([s.label, s.hours || "", fmt(s.gpa)]));
   }
   while (left.length < 9) left.push(["", "", ""]);
-  const leftRange = sheet.getRange(29 + off, 1, 9, 3);
-  leftRange.setValues(left.slice(0, 9));
-  leftRange.setFontWeights(left.slice(0, 9).map((r) => [/^ผลการเรียนเฉลี่ย(รายวิชาพื้นฐาน|แยกตามชั้นปี)$/.test(r[0]) ? "bold" : "normal", "normal", "normal"]));
-  leftRange.setFontSizes(left.slice(0, 9).map((r) => [fitFontSizeToColumnWidth(r[0], opts.nameColPx, 20), 20, 20]));
-  sheet.getRange(29 + off, 2, 9, 1).setNumberFormat("0");
-  sheet.getRange(29 + off, 3, 9, 1).setNumberFormat("0.00");
+  const left9 = left.slice(0, 9);
+  left9.forEach((r) => texts.push(r[0]));
+  const leftRange = sheet.getRange(36 + off, 1, 9, 3);
+  leftRange.setValues(left9);
+  leftRange.setFontWeights(left9.map((r) => [/^ผลการเรียนเฉลี่ย(รายวิชาพื้นฐาน|แยกตามชั้นปี)$/.test(r[0]) ? "bold" : "normal", "normal", "normal"]));
+  sheet.getRange(36 + off, 2, 9, 1).setNumberFormat("0");
+  sheet.getRange(36 + off, 3, 9, 1).setNumberFormat("0.00");
 
-  // กลุ่มสาระ + ตลอดช่วงชั้น (H29:I38)
+  // กลุ่มสาระ + ตลอดช่วงชั้น (H36:I45)
   const right = d.groups.map((x) => [x.hours || "", fmt(x.gpa)]);
   right.push([d.overall.hours || "", fmt(d.overall.gpa)]);
-  sheet.getRange(29 + off, 8, 10, 2).setValues(right);
-  sheet.getRange(29 + off, 8, 10, 1).setNumberFormat("0");
-  sheet.getRange(29 + off, 9, 10, 1).setNumberFormat("0.00");
-  if (d.blockLabel !== "ป.4-6") {
-    sheet.getRange(28 + off, 8).setValue("หน่วยน้ำหนักรวม (" + d.blockLabel + ")");
-    sheet.getRange(28 + off, 9).setValue("ผลการเรียนเฉลี่ย (" + d.blockLabel + ")");
-  }
-  sheet.getRange(38 + off, 7).setValue(d.overall.label);
+  sheet.getRange(36 + off, 8, 10, 2).setValues(right);
+  sheet.getRange(36 + off, 8, 10, 1).setNumberFormat("0");
+  sheet.getRange(36 + off, 9, 10, 1).setNumberFormat("0.00");
+  sheet.getRange(35 + off, 8, 1, 2).setValues([["หน่วยน้ำหนักรวม (" + d.blockLabel + ")", "ผลการเรียนเฉลี่ย (" + d.blockLabel + ")"]]);
+  sheet.getRange(45 + off, 7).setValue(d.overall.label);
+  texts.push(d.overall.label);
 
-  sheet.getRange(40 + off, 3).setValue(opts.issueDateText);
-  sheet.getRange(48 + off, 4).setValue("(" + opts.registrarName + ")");
-  sheet.getRange(48 + off, 6).setValue("(" + opts.directorName + ")");
+  // ตัวอักษรในตารางขนาดเดียวกันทั้งหมด (ย่อทั้งตารางเท่ากันเฉพาะเมื่อมีข้อความยาวเกินคอลัมน์)
+  const size = pt01UniformFontSize_(texts, opts.nameColPx, opts.baseFontSize);
+  if (size < opts.baseFontSize) {
+    sheet.getRange(10, 1, need + 1, 9).setFontSize(size);
+    sheet.getRange(36 + off, 1, 10, 9).setFontSize(size);
+    sheet.getRange(35 + off, 7).setFontSize(size);
+  }
+
+  sheet.getRange(47 + off, 1).setValue(opts.issueDateText);
+  sheet.getRange(51 + off, 2).setValue("(" + opts.registrarName + ")");
+  sheet.getRange(51 + off, 5).setValue("(" + opts.directorName + ")");
 }
 
 function getPt01ReportsFolderId_() {
@@ -9798,6 +9815,7 @@ function handleGeneratePt01Report(body) {
     const tpl = ss.getSheets()[0];
     const tplName = tpl.getName();
     const nameColPx = tpl.getColumnWidth(1);
+    const baseFontSize = tpl.getRange(12, 1).getFontSize() || 14;
     const sheets = entries.map((en, i) => (i === 0 ? tpl : tpl.copyTo(ss).setName(tplName + "_" + (i + 1))));
     perfMark("pt01.copySheets", t);
     t = Date.now();
@@ -9810,6 +9828,7 @@ function handleGeneratePt01Report(body) {
         registrarName: registrarName,
         directorName: directorName,
         nameColPx: nameColPx,
+        baseFontSize: baseFontSize,
       });
     });
     SpreadsheetApp.flush();
