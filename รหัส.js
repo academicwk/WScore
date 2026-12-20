@@ -9690,7 +9690,8 @@ function fillPt01Sheet_(sheet, d, opts) {
         vRow.push(r.head, "", "");
         wRow.push("bold", "normal", "normal");
       } else {
-        const name = r.subjectId + " " + r.subjectName;
+        // เว้นวรรคแบบไม่ตัดบรรทัด (NBSP) ระหว่างรหัสกับชื่อ -> ชื่อยาวจะตัดที่ท้ายบรรทัด ไม่ดันชื่อลงบรรทัดใหม่ทั้งก้อนทิ้งรหัสไว้ลำพัง
+        const name = r.subjectId + "\u00A0" + r.subjectName;
         nameCells.push({ row: FIRST + i, col: ci * 3 + 1, text: name });
         vRow.push(name, r.hours, r.grade === "" ? "" : r.gradeNum !== null ? r.gradeNum : r.grade);
         wRow.push("normal", "normal", "normal");
@@ -9775,7 +9776,7 @@ const PT01_PRINT_H = 1064.6;
 // ความกว้างคอลัมน์ตอนออกเอกสาร (รวม 936px): คอลัมน์เวลา/ผลการเรียนกว้างพอให้หัวตารางขนาดเท่าตัวอักษรอื่น
 // หัวตารางในคอลัมน์แคบ ถ้าข้อความไม่พอให้ย่อขนาด (ไม่ขยายคอลัมน์)
 const PT01_COL_WIDTHS = [238, 37, 37, 238, 37, 37, 238, 37, 37];
-const PT01_FONT_MAX = 15; // ขนาดตัวอักษรเดียวทั้งเอกสาร (หัวเรื่องใหญ่ 2 เท่า) — ลดลงเองถ้ารายวิชาเยอะจนไม่พอดีหน้า
+const PT01_FONT_MAX = 17; // ขนาดตัวอักษรเดียวทั้งเอกสาร (หัวเรื่องใหญ่ 2 เท่า) — ลดลงเองถ้ารายวิชาเยอะจนไม่พอดีหน้า
 const PT01_FONT_MIN = 12;
 const PT01_PHOTO_CM_H = 4;
 const PT01_PHOTO_MARGIN_PX = 4;
@@ -9795,7 +9796,7 @@ function pt01HeadSizes_(s, cw) {
 // คืน [[แถวในแม่แบบ, จำนวนแถว, ความสูง px]] ยกเว้นแถวรูป 48-50
 function pt01Rows_(s, hd) {
   const t = Math.round(s * 1.7); // แถวข้อความ 1 บรรทัด
-  const g = Math.round(s * 1.45); // แถวตารางกลุ่มสาระ
+  const g = Math.round(s * 1.35); // แถวตารางกลุ่มสาระ
   const hdr9 = Math.max(t, Math.round(hd.col * 2 * 1.75)); // หัวตารางรายวิชา 2 บรรทัด (ขนาดหัวย่อได้)
   const hdr35 = Math.max(t, Math.round(hd.grp * 2 * 1.75)); // หัวตารางกลุ่มสาระ 2 บรรทัด
   return {
@@ -9829,8 +9830,11 @@ function pt01FitPage_(sheet, first, need, opts) {
     const lines = linesAt(size);
     const extra = lines.reduce((a, n) => a + (n - 1) * lineExtra(size), 0);
     const ideal = Math.floor((pageH - fixed - extra) / need);
-    const minRow = Math.ceil(size * 1.45);
-    pick = { r: r, hd: hd, lines: lines, photoRowsH: photoRowsH, fixed: fixed + extra, rowH: Math.min(PT01_ROW_MAX, Math.max(minRow, ideal)) };
+    const minRow = Math.ceil(size * 1.3);
+    // แถวรายวิชาชิดกัน (สูงสุด 1.4 เท่าของตัวอักษร) ส่วนความสูงที่เหลือเติมไว้ที่พื้นที่เหนือลายมือชื่อ/ที่ติดรูป เพื่อให้เต็มหน้า A4
+    const rowH = Math.max(minRow, Math.min(Math.ceil(size * 1.4), ideal));
+    const slack = Math.max(0, pageH - fixed - extra - need * rowH);
+    pick = { r: r, hd: hd, lines: lines, photoRowsH: photoRowsH + slack, fixed: fixed + extra + slack, rowH: rowH };
     if (ideal >= minRow) break;
   }
   size = Math.max(size, PT01_FONT_MIN);
