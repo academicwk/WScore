@@ -187,8 +187,231 @@ function subjectListSectionHtml(subjects) {
     </div>`;
 }
 
+/* =========================================================================================
+ * หน้าหลักครูประจำชั้น (แบบใหม่ 20 ธ.ค. 2569): ส่วนบนเป็น Dashboard พื้นสีทึบ ส่วนล่างเป็น Card รายวิชาใบเล็ก
+ * ใช้ข้อมูลเดิมจาก getDashboardData (data.cards / data.subjects) ไม่มีการเรียก API เพิ่ม
+ * ===========================================================================================*/
+let homeroomSubjectsView = [];
+let homeroomSubjectFilter = "ALL";
+
+function homeroomSubjectStatus(s) {
+  const classes = Array.isArray(s.classes) ? s.classes : [];
+  return {
+    d1: classes.length > 0 && classes.every((c) => c.sem1),
+    d2: classes.length > 0 && classes.every((c) => c.sem2),
+  };
+}
+
+function homeroomRingHtml(done, total, color, label) {
+  const pct = total > 0 ? Math.round((done * 100) / total) : 0;
+  const circ = 2 * Math.PI * 48;
+  const dash = ((circ * (total > 0 ? done / total : 0))).toFixed(1) + " " + circ.toFixed(1);
+  return `
+    <div class="flex flex-col items-center gap-1.5">
+      <svg width="116" height="116" viewBox="0 0 120 120" role="img" aria-label="${label} ส่งแล้ว ${pct} เปอร์เซ็นต์">
+        <circle cx="60" cy="60" r="48" fill="none" stroke="#E5E7EB" stroke-width="12"></circle>
+        <circle cx="60" cy="60" r="48" fill="none" stroke="${color}" stroke-width="12" stroke-linecap="round"
+          stroke-dasharray="${dash}" transform="rotate(-90 60 60)"></circle>
+        <text x="60" y="67" text-anchor="middle" font-size="24" font-weight="700" fill="#121363" font-family="Sarabun, sans-serif">${pct}%</text>
+      </svg>
+      <p class="text-sm font-semibold text-wsecondary">${label}</p>
+      <p class="text-xs text-gray-500">ส่งแล้ว ${done} / ${total} วิชา</p>
+    </div>`;
+}
+
+function homeroomKpiCardHtml(icon, label, valueHtml, noteHtml, tone) {
+  const iconCls = tone === "warn" ? "text-amber-700" : "text-wprimary";
+  const valCls = tone === "warn" ? "text-amber-800" : "text-wsecondary";
+  return `
+    <div class="bg-white rounded-xl shadow p-4 flex flex-col gap-1">
+      <p class="text-xs text-gray-500 flex items-center gap-2"><i class="fa-solid ${icon} ${iconCls}"></i>${label}</p>
+      <p class="text-2xl font-bold ${valCls} leading-tight">${valueHtml}</p>
+      ${noteHtml ? `<p class="text-xs text-gray-500">${noteHtml}</p>` : ""}
+    </div>`;
+}
+
+function homeroomSubjectCardHtml(s, colorMap) {
+  const st = homeroomSubjectStatus(s);
+  const groupLabel = s.subjectGroup || (s.subjectType === "กิจกรรมพัฒนาผู้เรียน" ? "กิจกรรมพัฒนาผู้เรียน" : "อื่นๆ");
+  const col = colorMap[groupLabel] || SUBJECT_COLOR_PALETTE[0];
+  const classes = Array.isArray(s.classes) ? s.classes : [];
+  const teachers = Array.from(new Set(classes.map((c) => c.teachers).filter(Boolean))).join(", ");
+  const pill = (label, ok) =>
+    ok
+      ? `<span class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-green-50 text-green-800"><i class="fa-solid fa-circle-check"></i>${label} ส่งแล้ว</span>`
+      : `<span class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-amber-50 text-amber-800"><i class="fa-solid fa-hourglass-half"></i>${label} ยังไม่ส่ง</span>`;
+
+  // ถ้าวิชาเดียวสอนหลายห้องที่ครูคนนี้ดูแล ให้แสดงสถานะแยกรายห้อง ไม่เช่นนั้นแสดงสรุปบรรทัดเดียว
+  const statusHtml =
+    classes.length > 1
+      ? classes
+          .map(
+            (c) => `
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-xs text-gray-500">ห้อง ${escapeHtmlText(c.label)}</span>${pill("ภาค 1", c.sem1)}${pill("ภาค 2", c.sem2)}
+        </div>`
+          )
+          .join("")
+      : `<div class="flex flex-wrap items-center gap-1.5">${pill("ภาค 1", st.d1)}${pill("ภาค 2", st.d2)}</div>`;
+
+  return `
+    <div class="bg-white rounded-xl shadow p-4 flex flex-col gap-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full ${col.bg} ${col.text}">${escapeHtmlText(groupLabel)}</span>
+        <span class="text-xs text-gray-500">${escapeHtmlText(s.subjectId)}</span>
+      </div>
+      <p class="text-base font-bold text-wsecondary leading-snug">${escapeHtmlText(s.subjectName)}</p>
+      ${teachers ? `<p class="text-xs text-gray-500"><i class="fa-solid fa-chalkboard-user mr-1"></i>${escapeHtmlText(teachers)}</p>` : ""}
+      <div class="flex flex-col gap-1.5">${statusHtml}</div>
+    </div>`;
+}
+
+function homeroomFilterButtonsHtml() {
+  const counts = { ALL: homeroomSubjectsView.length, PENDING: 0, DONE: 0 };
+  homeroomSubjectsView.forEach((s) => {
+    const st = homeroomSubjectStatus(s);
+    if (st.d1 && st.d2) counts.DONE++;
+    else counts.PENDING++;
+  });
+  const defs = [
+    ["ALL", "ทั้งหมด"],
+    ["PENDING", "ยังส่งไม่ครบ"],
+    ["DONE", "ส่งครบแล้ว"],
+  ];
+  return defs
+    .map(([id, label]) => {
+      const on = homeroomSubjectFilter === id;
+      return `<button type="button" data-hr-filter="${id}"
+        class="min-h-[44px] px-4 rounded-full text-sm font-semibold border transition ${
+          on ? "bg-wprimary text-white border-wprimary" : "bg-white text-wsecondary border-gray-300 hover:border-wprimary"
+        }">${label} (${counts[id]})</button>`;
+    })
+    .join("");
+}
+
+function homeroomRenderSubjectGrid() {
+  const grid = document.getElementById("homeroom-subject-grid");
+  const filters = document.getElementById("homeroom-subject-filters");
+  if (!grid || !filters) return;
+  const groupOrder = [];
+  homeroomSubjectsView.forEach((s) => {
+    const g = s.subjectGroup || (s.subjectType === "กิจกรรมพัฒนาผู้เรียน" ? "กิจกรรมพัฒนาผู้เรียน" : "อื่นๆ");
+    if (groupOrder.indexOf(g) === -1) groupOrder.push(g);
+  });
+  const colorMap = {};
+  groupOrder.forEach((g, i) => (colorMap[g] = SUBJECT_COLOR_PALETTE[i % SUBJECT_COLOR_PALETTE.length]));
+
+  const shown = homeroomSubjectsView.filter((s) => {
+    const st = homeroomSubjectStatus(s);
+    if (homeroomSubjectFilter === "PENDING") return !(st.d1 && st.d2);
+    if (homeroomSubjectFilter === "DONE") return st.d1 && st.d2;
+    return true;
+  });
+  grid.innerHTML =
+    shown.length === 0
+      ? `<p class="text-sm text-gray-400 col-span-full py-6 text-center">ไม่มีรายวิชาในกลุ่มนี้</p>`
+      : shown.map((s) => homeroomSubjectCardHtml(s, colorMap)).join("");
+  filters.innerHTML = homeroomFilterButtonsHtml();
+}
+
+function renderHomeroomDashboard(container, data) {
+  homeroomSubjectsView = data.subjects;
+  homeroomSubjectFilter = "ALL";
+
+  const total = homeroomSubjectsView.length;
+  let done1 = 0;
+  let done2 = 0;
+  homeroomSubjectsView.forEach((s) => {
+    const st = homeroomSubjectStatus(s);
+    if (st.d1) done1++;
+    if (st.d2) done2++;
+  });
+  const cards = Array.isArray(data.cards) ? data.cards : [];
+  const studentValue = cards[0] ? cards[0].value : "-";
+  const activityCard = cards.find((c) => c.icon === "fa-medal");
+  const primaryColor = (window.WSCORE_THEME_COLORS && window.WSCORE_THEME_COLORS.primary) || "#268244";
+
+  // รอติดตาม: วิชาที่ยังส่งไม่ครบ เรียงจากค้างหลายภาคก่อน
+  const pendingList = homeroomSubjectsView
+    .map((s) => {
+      const st = homeroomSubjectStatus(s);
+      const teachers = Array.from(new Set((s.classes || []).map((c) => c.teachers).filter(Boolean))).join(", ");
+      const missing = [!st.d1 ? "ภาค 1" : "", !st.d2 ? "ภาค 2" : ""].filter(Boolean);
+      return { name: s.subjectName, teachers: teachers, missing: missing };
+    })
+    .filter((x) => x.missing.length > 0)
+    .sort((a, b) => b.missing.length - a.missing.length);
+  const watchShown = pendingList.slice(0, 5);
+  const watchHtml =
+    pendingList.length === 0
+      ? `<p class="text-sm text-green-700"><i class="fa-solid fa-circle-check mr-1"></i>ทุกวิชาส่งผลการเรียนครบแล้ว</p>`
+      : watchShown
+          .map(
+            (x) => `
+        <div class="flex items-start justify-between gap-2 py-1.5 border-b border-dashed border-amber-200 last:border-0">
+          <div class="min-w-0">
+            <p class="text-sm font-medium text-amber-950 leading-snug">${escapeHtmlText(x.name)}</p>
+            ${x.teachers ? `<p class="text-xs text-amber-800">${escapeHtmlText(x.teachers)}</p>` : ""}
+          </div>
+          <span class="text-xs text-amber-900 whitespace-nowrap">${x.missing.join(", ")}</span>
+        </div>`
+          )
+          .join("") +
+        (pendingList.length > watchShown.length
+          ? `<p class="text-xs text-amber-800 pt-1">และอีก ${pendingList.length - watchShown.length} วิชา</p>`
+          : "");
+
+  container.innerHTML = `
+    <!-- Dashboard พื้นสีทึบ -->
+    <div class="bg-wsecondary rounded-2xl p-4 sm:p-5 mb-6">
+      <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        <div class="grid grid-cols-2 gap-3 content-start">
+          ${homeroomKpiCardHtml("fa-user-graduate", "นักเรียนในห้อง", studentValue, "", "")}
+          ${homeroomKpiCardHtml("fa-book-open", "รายวิชาทั้งหมด", total + ' <span class="text-sm font-medium text-gray-500">วิชา</span>', "", "")}
+          ${homeroomKpiCardHtml("fa-hourglass-half", "ยังไม่ส่ง ภาค 1", total - done1 + ' <span class="text-sm font-medium text-gray-500">วิชา</span>', "", total - done1 > 0 ? "warn" : "")}
+          ${homeroomKpiCardHtml("fa-hourglass-half", "ยังไม่ส่ง ภาค 2", total - done2 + ' <span class="text-sm font-medium text-gray-500">วิชา</span>', activityCard ? "กิจกรรมที่บันทึกผลแล้ว " + escapeHtmlText(activityCard.value) : "", total - done2 > 0 ? "warn" : "")}
+        </div>
+
+        <div class="bg-white rounded-xl shadow p-4 flex flex-col gap-3">
+          <p class="text-sm font-semibold text-wsecondary"><i class="fa-solid fa-chart-pie mr-1.5 text-wprimary"></i>ความคืบหน้าการส่งผลการเรียน</p>
+          <div class="flex flex-wrap items-center justify-around gap-4 flex-1">
+            ${homeroomRingHtml(done1, total, primaryColor, "ภาคเรียนที่ 1")}
+            ${homeroomRingHtml(done2, total, "#B45309", "ภาคเรียนที่ 2")}
+          </div>
+        </div>
+
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col gap-1">
+          <p class="text-sm font-semibold text-amber-900 mb-1"><i class="fa-solid fa-triangle-exclamation mr-1.5"></i>รอติดตาม</p>
+          ${watchHtml}
+        </div>
+      </div>
+    </div>
+
+    <!-- รายวิชา: Card ใบเล็ก -->
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+      <h2 class="text-base font-bold text-wsecondary"><i class="fa-solid fa-book mr-1.5 text-wprimary"></i>รายวิชาที่ลงทะเบียนเรียน</h2>
+      <div id="homeroom-subject-filters" class="flex flex-wrap gap-2"></div>
+    </div>
+    <div id="homeroom-subject-grid" class="grid gap-3" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr))"></div>
+  `;
+
+  homeroomRenderSubjectGrid();
+  document.getElementById("homeroom-subject-filters").addEventListener("click", function (ev) {
+    const btn = ev.target.closest("[data-hr-filter]");
+    if (!btn) return;
+    homeroomSubjectFilter = btn.getAttribute("data-hr-filter");
+    homeroomRenderSubjectGrid();
+  });
+}
+
 function renderDashboard(role, data) {
   const container = document.getElementById("dashboard-content");
+
+  // ครูประจำชั้น (ประถม) ที่มีรายวิชา: ใช้หน้าตาแบบใหม่ (Dashboard + Card รายวิชา) — ที่เหลือใช้แบบเดิม
+  if (role === "HOMEROOM_TEACHER" && Array.isArray(data.subjects) && data.subjects.length > 0) {
+    renderHomeroomDashboard(container, data);
+    return;
+  }
 
   const cardsHtml = data.cards
     .map((c) => {
