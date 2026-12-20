@@ -9651,6 +9651,11 @@ function fillPt01Sheet_(sheet, d, opts) {
   // ตัดคอลัมน์ส่วนเกินขวาตาราง (J ขึ้นไป) และแถวท้ายหน้าทิ้ง ไม่ให้นับเป็นพื้นที่พิมพ์ (ไม่งั้นเหลือขอบขวา/ล่างกว้าง)
   if (sheet.getMaxColumns() > 9) sheet.deleteColumns(10, sheet.getMaxColumns() - 9);
   if (sheet.getMaxRows() > 54 + off) sheet.deleteRows(55 + off, sheet.getMaxRows() - (54 + off));
+  const noMark = (t) => String(t || "").replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, "").length;
+  opts.rowChars = [];
+  for (let i = 0; i < need; i++) {
+    opts.rowChars.push(Math.max(0, ...colRows.map((rows) => (rows[i] && !rows[i].head ? noMark(rows[i].subjectId + " " + rows[i].subjectName) : 0))));
+  }
   const fit = pt01FitPage_(sheet, FIRST, need, opts);
   const rowH = fit.rowH;
 
@@ -9743,7 +9748,17 @@ function fillPt01Sheet_(sheet, d, opts) {
     const f = pt01FitSize_(text, px, size, 8);
     if (f < size) sheet.getRange(row, col).setFontSize(f);
   };
-  nameCells.forEach((c) => shrink(c.row, c.col, c.text, opts.colWidths[c.col - 1]));
+  // ชื่อวิชา: ยาวเกินคอลัมน์ -> ตัดขึ้นบรรทัดใหม่ (ความสูงแถวเตรียมไว้ใน pt01FitPage_) ยาวเกิน 2 บรรทัดค่อยย่อเฉพาะเซลล์นั้น
+  sheet.getRange(11, 1, need, 9).setWrap(false);
+  nameCells.forEach((c) => {
+    const cell = sheet.getRange(c.row, c.col);
+    if (fit.lines[c.row - 11] > 1) cell.setWrap(true);
+    const f = pt01FitSize_(c.text, (opts.colWidths[c.col - 1] - 8) * 2 + 8, size, 8);
+    if (f < size) cell.setFontSize(f);
+  });
+  // หัวตาราง: เท่ากับตัวอักษรอื่นถ้าพอ ไม่พอย่อ
+  ["B9:C9", "E9:F9", "H9:I9"].forEach((a1) => sheet.getRange(a1).setFontSize(fit.hd.col));
+  sheet.getRange(35 + off, 8, 1, 2).setFontSize(fit.hd.grp);
   headTexts.forEach((t, k) => shrink(10, k * 3 + 1, t, opts.colWidths[k * 3] + opts.colWidths[k * 3 + 1] + opts.colWidths[k * 3 + 2]));
   left9.forEach((r, k) => shrink(36 + off + k, 1, r[0], opts.colWidths[0]));
   shrink(45 + off, 7, d.overall.label, opts.colWidths[6]);
@@ -9758,8 +9773,8 @@ function fillPt01Sheet_(sheet, d, opts) {
 const PT01_PRINT_W = 736.3;
 const PT01_PRINT_H = 1064.6;
 // ความกว้างคอลัมน์ตอนออกเอกสาร (รวม 936px): คอลัมน์เวลา/ผลการเรียนกว้างพอให้หัวตารางขนาดเท่าตัวอักษรอื่น
-// กลุ่มที่ 3 (G-I) ให้ H/I กว้างพอให้หัวกลุ่มสาระ 2 บรรทัด ("หน่วย/น้ำหนักรวม", "ผลการ/เรียนเฉลี่ย")
-const PT01_COL_WIDTHS = [222, 45, 45, 222, 45, 45, 180, 66, 66];
+// หัวตารางในคอลัมน์แคบ ถ้าข้อความไม่พอให้ย่อขนาด (ไม่ขยายคอลัมน์)
+const PT01_COL_WIDTHS = [238, 37, 37, 238, 37, 37, 238, 37, 37];
 const PT01_FONT_MAX = 15; // ขนาดตัวอักษรเดียวทั้งเอกสาร (หัวเรื่องใหญ่ 2 เท่า) — ลดลงเองถ้ารายวิชาเยอะจนไม่พอดีหน้า
 const PT01_FONT_MIN = 12;
 const PT01_PHOTO_CM_H = 4;
@@ -9768,17 +9783,26 @@ const PT01_ROW_MAX = 34;
 const PT01_PHOTO_FIRST_ROW = 48;
 const PT01_PHOTO_ROWS = 3; // แถว 48-50 เท่านั้นที่ปรับได้ (ที่ว่างติดรูป 3x4 ซม. ไม่มีกรอบ รูปกินพื้นที่ลงไปถึงแถว 53 ได้)
 
+// ขนาดอักษรหัวตารางในคอลัมน์แคบ: เท่าตัวอักษรอื่นถ้าพอ ไม่พอให้ย่อ (ต่ำสุด 6.5pt) — ไม่ขยายคอลัมน์
+function pt01HeadSizes_(s, cw) {
+  return {
+    col: Math.min(pt01FitSize_("ชั่วโมง", cw[1], s, 6.5), pt01FitSize_("ผลการ", cw[2], s, 6.5)),
+    grp: Math.min(pt01FitSize_("น้ำหนักรวม", cw[7], s, 6.5), pt01FitSize_("เรียนเฉลี่ย", cw[8], s, 6.5)),
+  };
+}
+
 // ความสูงแถวที่ไม่ใช่รายวิชา ขึ้นกับขนาดตัวอักษร s (Google ชีตไม่ยอมให้แถวเตี้ยกว่าข้อความ ~1.7 เท่าของ pt)
 // คืน [[แถวในแม่แบบ, จำนวนแถว, ความสูง px]] ยกเว้นแถวรูป 48-50
-function pt01Rows_(s) {
+function pt01Rows_(s, hd) {
   const t = Math.round(s * 1.7); // แถวข้อความ 1 บรรทัด
   const g = Math.round(s * 1.45); // แถวตารางกลุ่มสาระ
-  const hdr = Math.round(s * 3.4); // หัวตาราง 2 บรรทัด
+  const hdr9 = Math.max(t, Math.round(hd.col * 2 * 1.75)); // หัวตารางรายวิชา 2 บรรทัด (ขนาดหัวย่อได้)
+  const hdr35 = Math.max(t, Math.round(hd.grp * 2 * 1.75)); // หัวตารางกลุ่มสาระ 2 บรรทัด
   return {
     t: t,
     list: [
-      [1, 1, 156], [2, 1, Math.round(s * 3.9)], [3, 6, t], [9, 1, hdr], [10, 1, t],
-      [35, 1, hdr], [36, 10, g], [46, 1, 6], [47, 1, t], [51, 2, t], [53, 1, 2 * t], [54, 1, t],
+      [1, 1, 156], [2, 1, Math.round(s * 3.9)], [3, 6, t], [9, 1, hdr9], [10, 1, t],
+      [35, 1, hdr35], [36, 10, g], [46, 1, 6], [47, 1, t], [51, 2, t], [53, 1, 2 * t], [54, 1, t],
     ],
   };
 }
@@ -9791,16 +9815,22 @@ function pt01FitPage_(sheet, first, need, opts) {
   const kW = PT01_PRINT_W / W; // อัตราย่อเมื่อพอดีความกว้าง
   const photoNeed = Math.ceil(((PT01_PHOTO_CM_H / 2.54) * 96) / kW) + PT01_PHOTO_MARGIN_PX;
   const pageH = W * (PT01_PRINT_H / PT01_PRINT_W);
+  const nameInner = opts.colWidths[0] - 8;
+  const lineExtra = (sz) => Math.round(sz * 1.3); // ความสูงที่เพิ่มต่อ 1 บรรทัดที่ตัดลงมา
+  const linesAt = (sz) => (opts.rowChars || []).map((n) => Math.min(2, Math.max(1, Math.ceil((n * 0.47 * sz) / nameInner))));
   let size = PT01_FONT_MAX;
   let pick = null;
   for (; size >= PT01_FONT_MIN; size--) {
-    const r = pt01Rows_(size);
+    const hd = pt01HeadSizes_(size, opts.colWidths);
+    const r = pt01Rows_(size, hd);
     const photoRowsH = Math.max(3 * 18, photoNeed - 4 * r.t); // ใต้รูป = แถวลายเซ็น 2 + แถว 53 (2t)
     let fixed = photoRowsH;
     r.list.forEach((x) => (fixed += x[1] * x[2]));
-    const ideal = Math.floor((pageH - fixed) / need);
+    const lines = linesAt(size);
+    const extra = lines.reduce((a, n) => a + (n - 1) * lineExtra(size), 0);
+    const ideal = Math.floor((pageH - fixed - extra) / need);
     const minRow = Math.ceil(size * 1.45);
-    pick = { r: r, photoRowsH: photoRowsH, fixed: fixed, rowH: Math.min(PT01_ROW_MAX, Math.max(minRow, ideal)) };
+    pick = { r: r, hd: hd, lines: lines, photoRowsH: photoRowsH, fixed: fixed + extra, rowH: Math.min(PT01_ROW_MAX, Math.max(minRow, ideal)) };
     if (ideal >= minRow) break;
   }
   size = Math.max(size, PT01_FONT_MIN);
@@ -9808,6 +9838,9 @@ function pt01FitPage_(sheet, first, need, opts) {
   pick.r.list.forEach((x) => sheet.setRowHeights(x[0] >= 35 ? x[0] + off : x[0], x[1], x[2]));
   sheet.setRowHeights(PT01_PHOTO_FIRST_ROW + off, PT01_PHOTO_ROWS, Math.round((pick.photoRowsH / PT01_PHOTO_ROWS) * 100) / 100);
   sheet.setRowHeights(first, need, rowH);
+  pick.lines.forEach((n, i) => {
+    if (n > 1) sheet.setRowHeight(first + i, rowH + (n - 1) * lineExtra(size));
+  });
   const totalH = pick.fixed + need * rowH;
   const k = Math.min(kW, PT01_PRINT_H / totalH); // อัตราย่อตอนพิมพ์
   try {
@@ -9827,7 +9860,7 @@ function pt01FitPage_(sheet, first, need, opts) {
   } catch (e) {
     // ปรับครุฑไม่ได้ -> ใช้ขนาด/ตำแหน่งตามแม่แบบ (ไม่ให้การออกเอกสารล้ม)
   }
-  return { rowH: rowH, size: size };
+  return { rowH: rowH, size: size, hd: pick.hd, lines: pick.lines };
 }
 
 function getPt01ReportsFolderId_() {
