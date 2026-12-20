@@ -93,7 +93,7 @@ function renderEnrollmentTable(enrollments) {
     <tr class="border-b border-gray-100">
       <td class="px-4 py-3 font-medium text-wsecondary">${en.studentNumber}</td>
       <td class="px-4 py-3 text-gray-600">${en.studentId}</td>
-      <td class="px-4 py-3 text-gray-700">${en.fullName}</td>
+      <td class="px-4 py-3 text-gray-700">${en.fullName}${enrollStatusBadge(en.status)}</td>
       <td class="px-4 py-3 text-right whitespace-nowrap">
         <button onclick='openEnrollmentModal(${JSON.stringify(en)})' class="text-wprimary hover:underline text-xs font-medium mr-3">แก้ไขเลขที่</button>
         <button onclick="deleteEnrollment('${en.enrollmentId}')" class="text-red-500 hover:underline text-xs font-medium">นำออก</button>
@@ -299,6 +299,14 @@ async function deleteEnrollment(enrollmentId) {
 
 
 // ===== Dashboard จำนวนนักเรียนปีการศึกษาปัจจุบัน (ระดับ > สายชั้น > ห้อง) =====
+// ป้ายสถานะหลังชื่อนักเรียน (แสดงเมื่อสถานะไม่ใช่ "กำลังศึกษา" เพื่อให้ทราบ)
+function enrollStatusBadge(status) {
+  const st = String(status || "").trim();
+  if (!st || st === "กำลังศึกษา") return "";
+  const cls = { "ขาดเรียนนาน": "bg-violet-100 text-violet-700", "ย้าย": "bg-amber-100 text-amber-700", "พ้นสภาพ": "bg-red-100 text-red-700", "จบการศึกษา": "bg-blue-100 text-blue-700" }[st] || "bg-gray-100 text-gray-600";
+  return `<span class="ml-2 text-[11px] font-medium px-2 py-0.5 rounded-full ${cls}">${st.replace(/[&<>"']/g, "")}</span>`;
+}
+
 let statsData = null;
 let unenrolledList = [];
 const STATS_GRADE_ORDER = ["อนุบาล 1", "อนุบาล 2", "อนุบาล 3", "ป.1", "ป.2", "ป.3", "ป.4", "ป.5", "ป.6"];
@@ -419,7 +427,7 @@ function openUnenrolledModal() {
       (s) => `<tr class="border-t border-gray-100">
         <td class="px-2 py-1.5 text-center"><input type="checkbox" class="un-check w-4 h-4" data-id="${escHtmlStats(s.studentId)}" checked></td>
         <td class="px-2 py-1.5 font-medium">${escHtmlStats(s.studentId)}</td>
-        <td class="px-2 py-1.5 text-left">${escHtmlStats(s.fullName)}</td>
+        <td class="px-2 py-1.5 text-left">${escHtmlStats(s.fullName)}${enrollStatusBadge(s.status)}</td>
         <td class="px-2 py-1.5"><select class="un-room border border-gray-300 rounded px-2 py-1 text-sm" data-id="${escHtmlStats(s.studentId)}">${roomOpts("")}</select></td></tr>`
     )
     .join("");

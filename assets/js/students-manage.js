@@ -99,7 +99,7 @@ function isBlankValue(v) {
 }
 
 function missingStudents(fieldKey) {
-  return allStudents.filter((s) => s.Status === "กำลังศึกษา" && isBlankValue(s[fieldKey]));
+  return allStudents.filter((s) => (s.Status === "กำลังศึกษา" || s.Status === "ขาดเรียนนาน") && isBlankValue(s[fieldKey]));
 }
 
 function renderMissingData(students) {
@@ -207,6 +207,7 @@ function goToPage(page) {
 function statusBadgeClass(status) {
   if (status === "กำลังศึกษา") return "bg-wprimary-light text-wprimary";
   if (status === "จบการศึกษา") return "bg-blue-50 text-blue-600";
+  if (status === "ขาดเรียนนาน") return "bg-violet-50 text-violet-700";
   if (status === "ย้าย") return "bg-amber-50 text-amber-700";
   if (status === "พ้นสภาพ") return "bg-red-50 text-red-600";
   return "bg-gray-100 text-gray-500";
@@ -242,6 +243,7 @@ function applyFilters() {
 const STATUS_CARDS = [
   { value: "", label: "นักเรียนในฐานข้อมูล", icon: "fa-database", color: "slate" },
   { value: "กำลังศึกษา", label: "กำลังศึกษา", icon: "fa-user-graduate", color: "green" },
+  { value: "ขาดเรียนนาน", label: "ขาดเรียนนาน", icon: "fa-user-clock", color: "violet" },
   { value: "ย้าย", label: "ย้าย", icon: "fa-right-left", color: "amber" },
   { value: "พ้นสภาพ", label: "พ้นสภาพ", icon: "fa-user-xmark", color: "red" },
   { value: "จบการศึกษา", label: "จบการศึกษา", icon: "fa-award", color: "blue" },
@@ -249,6 +251,7 @@ const STATUS_CARDS = [
 const STATUS_CARD_STYLE = {
   slate: { base: "bg-slate-50 border-slate-300 text-slate-700", ring: "ring-slate-500" },
   green: { base: "bg-green-50 border-green-300 text-green-700", ring: "ring-green-500" },
+  violet: { base: "bg-violet-50 border-violet-300 text-violet-700", ring: "ring-violet-500" },
   amber: { base: "bg-amber-50 border-amber-300 text-amber-700", ring: "ring-amber-500" },
   red: { base: "bg-red-50 border-red-300 text-red-700", ring: "ring-red-500" },
   blue: { base: "bg-blue-50 border-blue-300 text-blue-700", ring: "ring-blue-500" },

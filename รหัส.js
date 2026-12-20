@@ -1372,9 +1372,13 @@ function invalidateSheetCache(sheetName) {
  * หน้าจัดนักเรียนเข้าห้อง (นายทะเบียน) ยังเห็นนักเรียนทุกสถานะ เพื่อให้จัดการได้
  */
 const STUDENT_ACTIVE_STATUS = "กำลังศึกษา";
+// สถานะที่ "นับเหมือนกำลังศึกษา" (20 ธ.ค. 2569): ขาดเรียนนาน ยังนับเป็นนักเรียนปกติ บันทึกผล/นับจำนวนได้ตามเดิม
+const STUDENT_ACTIVE_STATUSES = [STUDENT_ACTIVE_STATUS, "ขาดเรียนนาน"];
 
 function isActiveStudentRow(student) {
-  return !!student && String(student.Status === undefined || student.Status === null ? "" : student.Status).trim() === STUDENT_ACTIVE_STATUS;
+  if (!student) return false;
+  const st = String(student.Status === undefined || student.Status === null ? "" : student.Status).trim();
+  return STUDENT_ACTIVE_STATUSES.indexOf(st) !== -1;
 }
 
 // ชุดรหัสนักเรียนที่ "กำลังศึกษา" (อ่านจาก Students ที่แคชไว้ 120 วินาที — handleUpdateStudent ล้างแคชทันทีเมื่อเปลี่ยนสถานะ)
@@ -3124,7 +3128,7 @@ function handleAddStudentsBulk(body) {
   }
 
   const GENDER_BY_PREFIX = { "เด็กชาย": "ชาย", "เด็กหญิง": "หญิง", "นาย": "ชาย", "นางสาว": "หญิง" };
-  const VALID_STATUS = ["กำลังศึกษา", "จบการศึกษา", "ย้าย", "พ้นสภาพ"];
+  const VALID_STATUS = ["กำลังศึกษา", "ขาดเรียนนาน", "จบการศึกษา", "ย้าย", "พ้นสภาพ"];
   const isoDate = (v) => {
     const t = String(v || "").trim();
     if (!t) return "";
@@ -6618,6 +6622,7 @@ function handleGetEnrollmentsByClass(classId) {
       studentId: e.StudentID,
       studentNumber: e.StudentNumber,
       fullName: (s.PrefixName || "") + (s.FirstName || "") + " " + (s.LastName || ""),
+      status: s.Status || "",
     };
   });
 
@@ -6679,12 +6684,13 @@ function handleGetAvailableStudents(academicYearId) {
   const enrolledIds = enrollments.map((e) => String(e.StudentID));
 
   const students = getSheetData("Students").filter(
-    (s) => s.Status === "กำลังศึกษา" && enrolledIds.indexOf(String(s.StudentID)) === -1
+    (s) => isActiveStudentRow(s) && enrolledIds.indexOf(String(s.StudentID)) === -1
   );
 
   const sanitized = students.map((s) => ({
     studentId: s.StudentID,
     fullName: (s.PrefixName || "") + (s.FirstName || "") + " " + (s.LastName || ""),
+    status: s.Status || "",
   }));
 
   return { status: "success", data: sanitized };
