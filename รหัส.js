@@ -9310,7 +9310,7 @@ function pt01ThaiDate_(v) {
     }
   }
   if (!d || isNaN(d.getTime())) return String(v || "");
-  return d.getDate() + " " + PT01_THAI_MONTHS[d.getMonth()] + " พ.ศ. " + (d.getFullYear() + 543);
+  return d.getDate() + " " + PT01_THAI_MONTHS[d.getMonth()] + " " + (d.getFullYear() + 543);
 }
 
 function pt01GradeWord_(n) {
