@@ -11,6 +11,10 @@ document.addEventListener("DOMContentLoaded", function () {
   loadStudents();
 
   document.getElementById("addStudentBtn").addEventListener("click", () => openStudentModal("add"));
+  document.getElementById("bulkStudentBtn").addEventListener("click", openBulkModal);
+  document.getElementById("bulkPaste").addEventListener("input", debounce(previewBulkPaste, 300));
+  document.getElementById("bulkStatus").addEventListener("change", previewBulkPaste);
+  document.getElementById("bulkConfirmBtn").addEventListener("click", confirmBulkImport);
   document.getElementById("studentForm").addEventListener("submit", handleSubmitStudent);
   document.getElementById("searchInput").addEventListener("input", debounce(handleSearch, 250));
   document.getElementById("prevPageBtn").addEventListener("click", () => goToPage(currentPage - 1));
@@ -351,5 +355,161 @@ async function deleteStudent(studentId) {
     loadStudents();
   } else {
     Swal.fire({ icon: "error", title: "ไม่สำเร็จ", text: result.message, confirmButtonColor: "#268244" });
+  }
+}
+
+
+// ===== เพิ่มนักเรียนหลายคนจากการวางข้อมูล Excel =====
+const BULK_PREFIX_MAP = {
+  "เด็กชาย": "เด็กชาย", "ด.ช.": "เด็กชาย", "ดช.": "เด็กชาย", "ด.ช": "เด็กชาย",
+  "เด็กหญิง": "เด็กหญิง", "ด.ญ.": "เด็กหญิง", "ดญ.": "เด็กหญิง", "ด.ญ": "เด็กหญิง",
+  "นาย": "นาย",
+  "นางสาว": "นางสาว", "น.ส.": "นางสาว", "นส.": "นางสาว", "น.ส": "นางสาว",
+};
+const BULK_TH_MONTHS = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน","กรกฎาคม","สิงหาคม","กันยายน","ตุลาคม","พฤศจิกายน","ธันวาคม"];
+let bulkRows = [];
+
+function openBulkModal() {
+  document.getElementById("bulkPaste").value = "";
+  previewBulkPaste();
+  document.getElementById("bulkModal").classList.remove("hidden");
+}
+
+function closeBulkModal() {
+  document.getElementById("bulkModal").classList.add("hidden");
+}
+
+// แปลงวันที่ที่วางมา -> "yyyy-mm-dd" ; คืน "" ถ้าว่าง ; คืน null ถ้าอ่านไม่ได้
+function bulkParseDate(raw) {
+  const t = String(raw || "").trim();
+  if (!t) return "";
+  let d, m, y;
+  let r;
+  if ((r = t.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/))) { y = +r[1]; m = +r[2]; d = +r[3]; }
+  else if ((r = t.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/))) { d = +r[1]; m = +r[2]; y = +r[3]; }
+  else if ((r = t.match(/^(\d{1,2})\s+(\S+)\s+(?:พ\.ศ\.\s*)?(\d{4})$/))) {
+    d = +r[1]; y = +r[3];
+    const mi = BULK_TH_MONTHS.findIndex((n) => n === r[2] || n.replace(/\./g, "").slice(0, 3) === r[2].replace(/\./g, "").slice(0, 3));
+    if (mi < 0) return null;
+    m = mi + 1;
+  } else return null;
+  if (y > 2400) y -= 543; // ปี พ.ศ. -> ค.ศ.
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return y + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+}
+
+function previewBulkPaste() {
+  const text = document.getElementById("bulkPaste").value;
+  const status = document.getElementById("bulkStatus").value;
+  const existing = {};
+  allStudents.forEach((s) => (existing[String(s.StudentID).trim()] = true));
+  const seen = {};
+  bulkRows = [];
+
+  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== "");
+  lines.forEach((line, i) => {
+    const c = line.split("\t").map((x) => String(x).trim());
+    const get = (n) => (c[n] === undefined ? "" : c[n]);
+    // ข้ามแถวหัวตาราง (เลขประจำตัวไม่ใช่ตัวเลข และมีคำว่า เลข/รหัส)
+    if (i === 0 && /เลข|รหัส|ประจำตัว/.test(get(0)) && !/^\d+$/.test(get(0))) return;
+
+    const errors = [];
+    const studentId = get(0).replace(/\s+/g, "");
+    const prefixName = BULK_PREFIX_MAP[get(2).replace(/\s+/g, "")] || "";
+    const firstName = get(3);
+    const lastName = get(4);
+    const citizenRaw = get(1).replace(/[\s-]/g, "");
+    const birth = bulkParseDate(get(5));
+    const admission = bulkParseDate(get(12));
+
+    if (!studentId) errors.push("ไม่มีเลขประจำตัว");
+    else if (existing[studentId]) errors.push("เลขประจำตัวมีในระบบแล้ว");
+    else if (seen[studentId]) errors.push("เลขประจำตัวซ้ำกันในที่วาง");
+    if (!prefixName) errors.push("คำนำหน้าไม่ถูกต้อง");
+    if (!firstName) errors.push("ไม่มีชื่อ");
+    if (!lastName) errors.push("ไม่มีนามสกุล");
+    if (citizenRaw && !/^\d{13}$/.test(citizenRaw)) errors.push("เลขบัตรฯ ไม่ครบ 13 หลัก");
+    if (birth === null) errors.push("วันเกิดอ่านไม่ได้");
+    if (admission === null) errors.push("วันที่เข้าศึกษาอ่านไม่ได้");
+    if (studentId && !seen[studentId]) seen[studentId] = true;
+
+    bulkRows.push({
+      lineNo: i + 1,
+      errors,
+      data: {
+        studentId, citizenId: citizenRaw, prefixName, firstName, lastName,
+        birthDate: birth || "", religion: get(6), fatherName: get(7), motherName: get(8),
+        previousSchool: get(9), previousSchoolProvince: get(10), lastGradeLevel: get(11),
+        admissionDate: admission || "", status,
+      },
+    });
+  });
+  renderBulkPreview();
+}
+
+function renderBulkPreview() {
+  const body = document.getElementById("bulkPreviewBody");
+  const ok = bulkRows.filter((r) => !r.errors.length).length;
+  const bad = bulkRows.length - ok;
+  body.innerHTML = bulkRows.length
+    ? bulkRows
+        .map((r) => {
+          const d = r.data;
+          const res = r.errors.length
+            ? `<span class="text-red-600">${r.errors.map(escHtml).join(", ")}</span>`
+            : '<span class="text-green-700"><i class="fa-solid fa-circle-check mr-1"></i>พร้อม</span>';
+          return `<tr class="border-t border-gray-100 ${r.errors.length ? "bg-red-50" : ""}">
+            <td class="px-2 py-1 text-gray-400">${r.lineNo}</td>
+            <td class="px-2 py-1 font-medium">${escHtml(d.studentId)}</td>
+            <td class="px-2 py-1">${escHtml(d.prefixName)}${escHtml(d.firstName)} ${escHtml(d.lastName)}</td>
+            <td class="px-2 py-1">${escHtml(d.citizenId)}</td>
+            <td class="px-2 py-1">${escHtml(d.birthDate)}</td>
+            <td class="px-2 py-1">${escHtml(d.religion)}</td>
+            <td class="px-2 py-1">${escHtml(d.admissionDate)}</td>
+            <td class="px-2 py-1">${res}</td></tr>`;
+        })
+        .join("")
+    : '<tr><td colspan="8" class="px-3 py-6 text-center text-gray-400">ยังไม่มีข้อมูล วางข้อมูลจาก Excel ในช่องด้านบน</td></tr>';
+  document.getElementById("bulkSummary").innerHTML = bulkRows.length
+    ? `<span class="text-green-700 font-medium">พร้อมนำเข้า ${ok} คน</span>` +
+      (bad ? ` · <span class="text-red-600 font-medium">มีปัญหา ${bad} แถว (จะไม่ถูกนำเข้า แก้ใน Excel แล้ววางใหม่)</span>` : "")
+    : "";
+  const btn = document.getElementById("bulkConfirmBtn");
+  btn.disabled = ok === 0;
+  btn.textContent = ok ? "นำเข้า " + ok + " คน" : "นำเข้า";
+}
+
+async function confirmBulkImport() {
+  const rows = bulkRows.filter((r) => !r.errors.length).map((r) => r.data);
+  if (!rows.length) return;
+  const bad = bulkRows.length - rows.length;
+  const c = await Swal.fire({
+    icon: "question",
+    title: "นำเข้านักเรียน " + rows.length + " คน?",
+    text: bad ? "แถวที่มีปัญหา " + bad + " แถวจะไม่ถูกนำเข้า" : "",
+    showCancelButton: true,
+    confirmButtonText: "นำเข้า",
+    cancelButtonText: "ยกเลิก",
+    confirmButtonColor: "#268244",
+  });
+  if (!c.isConfirmed) return;
+  const btn = document.getElementById("bulkConfirmBtn");
+  btn.disabled = true;
+  try {
+    const result = await callApi("addStudentsBulk", { students: rows });
+    if (result.status === "success") {
+      closeBulkModal();
+      clearApiCache("getStudents");
+      Swal.fire({ icon: "success", title: result.message, confirmButtonColor: "#268244" });
+      loadStudents();
+    } else {
+      Swal.fire({ icon: "error", title: "ไม่สำเร็จ", text: result.message, confirmButtonColor: "#268244" });
+      btn.disabled = false;
+    }
+  } catch (err) {
+    Swal.fire({ icon: "error", title: "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ", confirmButtonColor: "#268244" });
+    btn.disabled = false;
   }
 }

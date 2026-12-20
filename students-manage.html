@@ -32,6 +32,10 @@
         <div class="flex items-center gap-2">
           <input id="searchInput" type="text" placeholder="ค้นหารหัส/ชื่อนักเรียน"
                  class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30 w-full sm:w-56">
+          <button id="bulkStudentBtn" class="flex items-center gap-2 bg-white border border-wprimary text-wprimary hover:bg-green-50 text-sm font-medium px-4 py-2 rounded-lg transition whitespace-nowrap">
+            <i class="fa-solid fa-table"></i>
+            <span class="hidden sm:inline">วางจาก Excel</span>
+          </button>
           <button id="addStudentBtn" class="flex items-center gap-2 bg-wprimary hover:bg-wprimary-dark text-white text-sm font-medium px-4 py-2 rounded-lg transition whitespace-nowrap">
             <i class="fa-solid fa-plus"></i>
             <span class="hidden sm:inline">เพิ่มนักเรียน</span>
@@ -83,6 +87,73 @@
 
     </div>
   </main>
+
+  <!-- Modal เพิ่มนักเรียนหลายคน (วางจาก Excel) -->
+  <div id="bulkModal" class="fixed inset-0 z-50 hidden">
+    <div class="absolute inset-0 bg-black/40" onclick="closeBulkModal()"></div>
+    <div class="absolute inset-0 flex items-center justify-center p-4">
+      <div class="bg-white rounded-xl shadow-xl w-full max-w-5xl max-h-[92vh] overflow-y-auto">
+        <div class="flex items-center justify-between px-5 py-4 border-b border-gray-100">
+          <h2 class="font-semibold text-wsecondary"><i class="fa-solid fa-table text-wprimary mr-2"></i>เพิ่มนักเรียนหลายคน (วางจาก Excel)</h2>
+          <button onclick="closeBulkModal()" class="text-gray-400 hover:text-gray-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+        </div>
+        <div class="p-5 space-y-3">
+          <div class="text-sm text-gray-600 bg-gray-50 rounded-lg p-3">
+            <div class="font-medium text-gray-700 mb-1">เรียงคอลัมน์ใน Excel ตามนี้ (ไม่ต้องมีหัวตาราง ถ้ามีระบบข้ามให้เอง) แล้วคัดลอกมาวางในช่องด้านล่าง</div>
+            <ol class="list-decimal list-inside text-xs leading-6 columns-2 sm:columns-3">
+              <li>เลขประจำตัว <span class="text-red-500">*</span></li>
+              <li>เลขบัตรประชาชน (13 หลัก)</li>
+              <li>คำนำหน้า <span class="text-red-500">*</span> (เด็กชาย/เด็กหญิง/นาย/นางสาว หรือ ด.ช./ด.ญ./น.ส.)</li>
+              <li>ชื่อ <span class="text-red-500">*</span></li>
+              <li>นามสกุล <span class="text-red-500">*</span></li>
+              <li>วันเกิด (เช่น 5/7/2557 หรือ 2014-07-05)</li>
+              <li>ศาสนา</li>
+              <li>ชื่อ-สกุลบิดา</li>
+              <li>ชื่อ-สกุลมารดา</li>
+              <li>โรงเรียนเดิม</li>
+              <li>จังหวัดโรงเรียนเดิม</li>
+              <li>ชั้นที่เรียนล่าสุด</li>
+              <li>วันที่เข้าศึกษา</li>
+            </ol>
+            <div class="text-xs text-gray-400 mt-1">เพศกำหนดจากคำนำหน้าอัตโนมัติ · คอลัมน์ไหนไม่มีข้อมูลเว้นว่างไว้ได้ แต่ต้องเว้นช่อง (Tab) ให้ลำดับตรง</div>
+          </div>
+          <div class="flex items-center gap-2 text-sm">
+            <label class="text-gray-700">สถานะของนักเรียนที่เพิ่ม</label>
+            <select id="bulkStatus" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+              <option value="กำลังศึกษา">กำลังศึกษา</option>
+              <option value="จบการศึกษา">จบการศึกษา</option>
+              <option value="ย้าย">ย้าย</option>
+              <option value="พ้นสภาพ">พ้นสภาพ</option>
+            </select>
+          </div>
+          <textarea id="bulkPaste" rows="5" placeholder="คัดลอกแถวนักเรียนจาก Excel แล้ววางที่นี่ (Ctrl+V)"
+                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-wprimary/30"></textarea>
+          <div id="bulkSummary" class="text-sm"></div>
+          <div class="overflow-x-auto border border-gray-100 rounded-lg max-h-72 overflow-y-auto">
+            <table class="w-full text-xs">
+              <thead class="bg-gray-50 text-gray-500 sticky top-0">
+                <tr>
+                  <th class="px-2 py-2 text-left">แถว</th>
+                  <th class="px-2 py-2 text-left">เลขประจำตัว</th>
+                  <th class="px-2 py-2 text-left">ชื่อ-นามสกุล</th>
+                  <th class="px-2 py-2 text-left">เลขบัตรฯ</th>
+                  <th class="px-2 py-2 text-left">วันเกิด</th>
+                  <th class="px-2 py-2 text-left">ศาสนา</th>
+                  <th class="px-2 py-2 text-left">วันที่เข้าศึกษา</th>
+                  <th class="px-2 py-2 text-left">ผลตรวจ</th>
+                </tr>
+              </thead>
+              <tbody id="bulkPreviewBody"></tbody>
+            </table>
+          </div>
+          <div class="flex justify-end gap-2 pt-1">
+            <button type="button" onclick="closeBulkModal()" class="px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-lg">ยกเลิก</button>
+            <button type="button" id="bulkConfirmBtn" disabled class="px-4 py-2 text-sm font-medium text-white bg-wprimary hover:bg-wprimary-dark rounded-lg disabled:opacity-40 disabled:cursor-not-allowed">นำเข้า</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Modal เพิ่ม/แก้ไขนักเรียน -->
   <div id="studentModal" class="fixed inset-0 z-50 hidden">

@@ -62,6 +62,7 @@ const ACTION_ROLES = {
   saveHistoricalStudentResults: ["REGISTRAR"],
   getStudents: ["REGISTRAR"],
   addStudent: ["REGISTRAR"],
+  addStudentsBulk: ["REGISTRAR"],
   updateStudent: ["REGISTRAR"],
   deleteStudent: ["REGISTRAR"],
   getUsers: ["REGISTRAR"],
@@ -364,6 +365,9 @@ function doPost(e) {
         break;
       case "addStudent":
         result = handleAddStudent(body);
+        break;
+      case "addStudentsBulk":
+        result = handleAddStudentsBulk(body);
         break;
       case "updateStudent":
         result = handleUpdateStudent(body);
@@ -3098,6 +3102,123 @@ function handleAddStudent(body) {
 
   invalidateSheetCache("Students");
   return { status: "success", message: "เพิ่มนักเรียนเรียบร้อยแล้ว" };
+}
+
+/**
+ * เพิ่มนักเรียนหลายคนพร้อมกัน (วางจาก Excel) — 20 ธ.ค. 2569
+ * body.students = array ของ { studentId, citizenId, prefixName, firstName, lastName, birthDate(yyyy-mm-dd),
+ *   religion, fatherName, motherName, previousSchool, previousSchoolProvince, lastGradeLevel, admissionDate, status }
+ * ตรวจซ้ำฝั่งเซิร์ฟเวอร์ทุกแถว แถวที่ไม่ผ่าน/ซ้ำจะถูกข้าม ไม่ทำให้แถวอื่นล้มเหลว เขียนครั้งเดียวต่อท้ายชีต (ไม่แก้/ไม่ลบข้อมูลเดิม)
+ */
+function handleAddStudentsBulk(body) {
+  const input = body.students;
+  if (!Array.isArray(input) || input.length === 0) {
+    return { status: "error", message: "ไม่พบข้อมูลนักเรียนที่จะนำเข้า" };
+  }
+  if (input.length > 1000) {
+    return { status: "error", message: "นำเข้าได้ครั้งละไม่เกิน 1,000 คน" };
+  }
+
+  const GENDER_BY_PREFIX = { "เด็กชาย": "ชาย", "เด็กหญิง": "หญิง", "นาย": "ชาย", "นางสาว": "หญิง" };
+  const VALID_STATUS = ["กำลังศึกษา", "จบการศึกษา", "ย้าย", "พ้นสภาพ"];
+  const isoDate = (v) => {
+    const t = String(v || "").trim();
+    if (!t) return "";
+    const m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const y = +m[1], mo = +m[2], d = +m[3];
+    if (y < 1900 || y > 2100) return null;
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d ? t : null;
+  };
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  }
+
+  try {
+    const existing = {};
+    getSheetData("Students").forEach((s) => (existing[String(s.StudentID).trim()] = true));
+
+    const newRows = [];
+    const skipped = [];
+    const seen = {};
+
+    input.forEach((r, i) => {
+      const studentId = String(r.studentId || "").trim();
+      const prefixName = String(r.prefixName || "").trim();
+      const firstName = String(r.firstName || "").trim();
+      const lastName = String(r.lastName || "").trim();
+      const citizenId = String(r.citizenId || "").replace(/[\s-]/g, "");
+      const status = String(r.status || "กำลังศึกษา").trim();
+      const birthDate = isoDate(r.birthDate);
+      const admissionDate = isoDate(r.admissionDate);
+      const tag = "แถว " + (i + 1) + " (" + (studentId || "ไม่ระบุเลข") + ")";
+
+      if (!studentId || !firstName || !lastName || !GENDER_BY_PREFIX[prefixName]) {
+        skipped.push(tag + ": ข้อมูลไม่ครบหรือคำนำหน้าไม่ถูกต้อง");
+        return;
+      }
+      if (VALID_STATUS.indexOf(status) === -1) {
+        skipped.push(tag + ": สถานะไม่ถูกต้อง");
+        return;
+      }
+      if (citizenId && !/^\d{13}$/.test(citizenId)) {
+        skipped.push(tag + ": เลขบัตรประชาชนไม่ครบ 13 หลัก");
+        return;
+      }
+      if (birthDate === null || admissionDate === null) {
+        skipped.push(tag + ": รูปแบบวันที่ไม่ถูกต้อง");
+        return;
+      }
+      if (existing[studentId]) {
+        skipped.push(tag + ": มีเลขประจำตัวนี้ในระบบแล้ว");
+        return;
+      }
+      if (seen[studentId]) {
+        skipped.push(tag + ": เลขประจำตัวซ้ำกันในข้อมูลที่ส่งมา");
+        return;
+      }
+      seen[studentId] = true;
+      newRows.push([
+        studentId,
+        citizenId,
+        prefixName,
+        firstName,
+        lastName,
+        GENDER_BY_PREFIX[prefixName],
+        birthDate,
+        String(r.religion || "").trim(),
+        String(r.fatherName || "").trim(),
+        String(r.motherName || "").trim(),
+        String(r.previousSchool || "").trim(),
+        String(r.previousSchoolProvince || "").trim(),
+        String(r.lastGradeLevel || "").trim(),
+        "",
+        status,
+        admissionDate,
+      ]);
+    });
+
+    if (newRows.length > 0) {
+      const sheet = SS.getSheetByName("Students");
+      const startRow = sheet.getLastRow() + 1;
+      const needMax = startRow + newRows.length - 1;
+      if (needMax > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), needMax - sheet.getMaxRows());
+      sheet.getRange(startRow, 1, newRows.length, 16).setValues(newRows);
+      invalidateSheetCache("Students");
+      CacheService.getScriptCache().remove("classesPageData");
+    }
+
+    const message =
+      newRows.length > 0
+        ? "นำเข้าสำเร็จ " + newRows.length + " คน" + (skipped.length ? " (ข้าม " + skipped.length + " รายการ: " + skipped.join(", ") + ")" : "")
+        : "ไม่สามารถนำเข้านักเรียนได้เลย: " + skipped.join(", ");
+    return { status: newRows.length > 0 ? "success" : "error", message: message, added: newRows.length, skipped: skipped };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
