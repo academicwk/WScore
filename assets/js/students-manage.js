@@ -173,7 +173,7 @@ function renderStudentTable(students) {
       <td class="px-4 py-3 text-gray-600">${s.Gender}</td>
       <td class="px-4 py-3 text-gray-600">${formatDate(s.BirthDate)}</td>
       <td class="px-4 py-3 text-center">
-        <span class="text-xs font-medium px-2.5 py-1 rounded-full ${statusBadgeClass(s.Status)}">${s.Status}</span>
+        ${s.Status === "ขาดเรียนนาน" ? `<span class="text-xs font-medium px-2.5 py-1 rounded-full mr-1 ${statusBadgeClass("กำลังศึกษา")}">กำลังศึกษา</span>` : ""}<span class="text-xs font-medium px-2.5 py-1 rounded-full ${statusBadgeClass(s.Status)}">${s.Status}</span>
       </td>
       <td class="px-4 py-3 text-right whitespace-nowrap">
         <button onclick='openStudentModal("edit", ${JSON.stringify(s)})' class="text-wprimary hover:underline text-xs font-medium mr-3">แก้ไข</button>
@@ -230,7 +230,7 @@ function applyFilters() {
   const keyword = document.getElementById("searchInput").value.trim().toLowerCase();
   const filtered = allStudents.filter(
     (s) =>
-      (!statusFilter || s.Status === statusFilter) &&
+      (!statusFilter || statusMatches(s.Status, statusFilter)) &&
       (!keyword ||
         String(s.StudentID).toLowerCase().includes(keyword) ||
         String(s.FirstName || "").toLowerCase().includes(keyword) ||
@@ -261,15 +261,23 @@ function renderStatusCards() {
   const box = document.getElementById("statusCards");
   if (!box) return;
   box.innerHTML = STATUS_CARDS.map((c) => {
-    const n = c.value ? allStudents.filter((s) => s.Status === c.value).length : allStudents.length;
+    const n = c.value ? allStudents.filter((s) => statusMatches(s.Status, c.value)).length : allStudents.length;
+    const sub = c.value === "กำลังศึกษา" ? allStudents.filter((s) => s.Status === "ขาดเรียนนาน").length : 0;
     const st = STATUS_CARD_STYLE[c.color];
     const active = statusFilter === c.value;
     return `<button type="button" onclick="setStatusFilter('${c.value}')"
       class="text-left border rounded-xl px-4 py-3 transition hover:shadow ${st.base} ${active ? "ring-2 " + st.ring + " shadow" : ""}">
       <div class="flex items-center justify-between text-xs font-medium"><span>${c.label}</span><i class="fa-solid ${c.icon}"></i></div>
       <div class="text-2xl font-bold mt-1">${n.toLocaleString("th-TH")} <span class="text-xs font-normal">คน</span></div>
+      ${sub ? `<div class="text-[11px] mt-0.5">รวมขาดเรียนนาน ${sub} คน</div>` : ""}
     </button>`;
   }).join("");
+}
+
+// "ขาดเรียนนาน" นับว่ากำลังศึกษาด้วย (ยังมีสถานภาพ แต่ไม่มาเรียนชั่วคราว) จึงมี 2 ป้าย
+function statusMatches(status, filter) {
+  if (filter === "กำลังศึกษา") return status === "กำลังศึกษา" || status === "ขาดเรียนนาน";
+  return status === filter;
 }
 
 function setStatusFilter(value) {

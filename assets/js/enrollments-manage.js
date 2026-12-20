@@ -299,12 +299,15 @@ async function deleteEnrollment(enrollmentId) {
 
 
 // ===== Dashboard จำนวนนักเรียนปีการศึกษาปัจจุบัน (ระดับ > สายชั้น > ห้อง) =====
-// ป้ายสถานะหลังชื่อนักเรียน (แสดงเมื่อสถานะไม่ใช่ "กำลังศึกษา" เพื่อให้ทราบ)
+// ป้ายสถานะหลังชื่อนักเรียน (ทุกสถานะ; ขาดเรียนนานแสดง 2 ป้าย กำลังศึกษา + ขาดเรียนนาน)
 function enrollStatusBadge(status) {
   const st = String(status || "").trim();
-  if (!st || st === "กำลังศึกษา") return "";
+  if (!st) return "";
+  const studying = `<span class="ml-2 text-[11px] font-medium px-2 py-0.5 rounded-full bg-green-100 text-green-700">กำลังศึกษา</span>`;
+  if (st === "กำลังศึกษา") return studying;
   const cls = { "ขาดเรียนนาน": "bg-violet-100 text-violet-700", "ย้าย": "bg-amber-100 text-amber-700", "พ้นสภาพ": "bg-red-100 text-red-700", "จบการศึกษา": "bg-blue-100 text-blue-700" }[st] || "bg-gray-100 text-gray-600";
-  return `<span class="ml-2 text-[11px] font-medium px-2 py-0.5 rounded-full ${cls}">${st.replace(/[&<>"']/g, "")}</span>`;
+  // ขาดเรียนนาน นับว่ากำลังศึกษาด้วย -> แสดง 2 ป้าย
+  return (st === "ขาดเรียนนาน" ? studying : "") + `<span class="ml-2 text-[11px] font-medium px-2 py-0.5 rounded-full ${cls}">${st.replace(/[&<>"']/g, "")}</span>`;
 }
 
 let statsData = null;
