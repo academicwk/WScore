@@ -9600,6 +9600,14 @@ function pt01SetLabeled_(range, label, value) {
 
 // ขนาดตัวอักษรเดียวกันทั้งตาราง (20 ธ.ค. 2569): ปกติใช้ขนาดของแม่แบบ (14) ถ้ามีชื่อวิชา/ข้อความยาวเกินคอลัมน์ -> ย่อทั้งตารางเท่ากัน
 // ความกว้างตัวอักษรเฉลี่ย ~0.47 px ต่อ pt (วัดจาก PDF ฟอนต์ Sarabun ของ Google ชีต, ไม่นับสระบน/ล่าง/วรรณยุกต์)
+// ขนาดอักษรที่พอดีความกว้างของข้อความเดียว (ไม่นับสระบน/ล่าง) ต่ำสุด minSize
+function pt01FitSize_(text, colPx, maxSize, minSize) {
+  const n = String(text || "").replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, "").length;
+  if (!n) return maxSize;
+  const fit = Math.floor(((colPx - 8) / (n * 0.47)) * 2) / 2;
+  return Math.max(minSize, Math.min(maxSize, fit));
+}
+
 function pt01UniformFontSize_(texts, colPx, baseSize) {
   const marks = /[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g;
   let size = baseSize;
@@ -9660,13 +9668,14 @@ function fillPt01Sheet_(sheet, d, opts) {
 
   // รายวิชา
   const texts = [];
+  const nameCells = []; // เซลล์ชื่อวิชา (ย่อเฉพาะเซลล์ที่ยาวเกิน)
   const headTexts = [yearHeads[0], yearHeads[3], yearHeads[6]]; // หัวปีไหลข้ามคอลัมน์ A-C ได้
   const values = [];
   const weights = [];
   for (let i = 0; i < need; i++) {
     const vRow = [];
     const wRow = [];
-    colRows.forEach((rows) => {
+    colRows.forEach((rows, ci) => {
       const r = rows[i];
       if (!r) {
         vRow.push("", "", "");
@@ -9676,7 +9685,7 @@ function fillPt01Sheet_(sheet, d, opts) {
         wRow.push("bold", "normal", "normal");
       } else {
         const name = r.subjectId + " " + r.subjectName;
-        texts.push(name);
+        nameCells.push({ row: FIRST + i, col: ci * 3 + 1, text: name });
         vRow.push(name, r.hours, r.grade === "" ? "" : r.gradeNum !== null ? r.gradeNum : r.grade);
         wRow.push("normal", "normal", "normal");
       }
@@ -9712,40 +9721,45 @@ function fillPt01Sheet_(sheet, d, opts) {
   sheet.getRange(36 + off, 9, 10, 1).setNumberFormat("0.00");
   const grpHead = "กลุ่มสาระการเรียนรู้ (" + d.blockLabel + ")";
   sheet.getRange(35 + off, 7).setValue(grpHead);
-  sheet.getRange(35 + off, 8, 1, 2).setValues([["หน่วย\nน้ำหนัก\nรวม", "ผลการ\nเรียน\nเฉลี่ย"]]);
-  // ขนาดอักษรหัวตารางกลุ่มสาระ = ใหญ่สุดที่พอดีทั้ง 3 คอลัมน์ (ไม่เกิน 11pt)
+  sheet.getRange(35 + off, 8, 1, 2).setValues([["หน่วย\nน้ำหนักรวม", "ผลการ\nเรียนเฉลี่ย"]]);
+  // ขนาดอักษรหัวตารางกลุ่มสาระ = ใหญ่สุดที่พอดี 2 บรรทัดในคอลัมน์แคบ (ไม่เกิน 11pt ต่ำสุด 7pt)
   const grpSize = Math.min(
-    11,
-    pt01UniformFontSize_([grpHead], opts.colWidths[6], 11),
-    pt01UniformFontSize_(["หน่วย", "น้ำหนัก", "รวม"], opts.colWidths[7], 11),
-    pt01UniformFontSize_(["ผลการ", "เรียน", "เฉลี่ย"], opts.colWidths[8], 11)
+    pt01FitSize_(grpHead, opts.colWidths[6], 11, 7),
+    pt01FitSize_("น้ำหนักรวม", opts.colWidths[7], 11, 7),
+    pt01FitSize_("เรียนเฉลี่ย", opts.colWidths[8], 11, 7)
   );
   // ตารางกลุ่มสาระ: ไม่มีเส้นแนวนอนด้านใน (เหลือเส้นใต้หัวตารางและเส้นเหนือแถวสุดท้าย)
   sheet.getRange(36 + off, 7, 9, 3).setBorder(null, null, null, null, null, false);
   // หัวตารางรายวิชา: ข้อความตัดบรรทัดพอดีคอลัมน์แคบ ความสูงแถวเท่าความสูงข้อความ
-  const colHeadSize = Math.min(11, pt01UniformFontSize_(["เวลา/", "ชั่วโมง", "ผลการ", "เรียน"], opts.colWidths[1], 11));
+  const colHeadSize = Math.min(pt01FitSize_("ชั่วโมง", opts.colWidths[1], 11, 7), pt01FitSize_("ผลการ", opts.colWidths[2], 11, 7));
   ["B9:C9", "E9:F9", "H9:I9"].forEach((a1) => {
-    sheet.getRange(a1).setFontSize(colHeadSize).setWrap(true).setVerticalAlignment("middle").setHorizontalAlignment("center");
+    sheet.getRange(a1).setTextRotation(0).setFontSize(colHeadSize).setWrap(true).setVerticalAlignment("middle").setHorizontalAlignment("center");
   });
   sheet.getRange(9, 2, 1, 2).setValues([["เวลา/\nชั่วโมง", "ผลการ\nเรียน"]]);
   sheet.getRange(9, 5, 1, 2).setValues([["เวลา/\nชั่วโมง", "ผลการ\nเรียน"]]);
   sheet.getRange(9, 8, 1, 2).setValues([["เวลา/\nชั่วโมง", "ผลการ\nเรียน"]]);
-  sheet.getRange(35 + off, 7, 1, 3).setFontSize(grpSize).setWrap(true).setVerticalAlignment("middle").setHorizontalAlignment("center");
+  sheet.getRange(35 + off, 7, 1, 3).setTextRotation(0).setFontSize(grpSize).setWrap(true).setVerticalAlignment("middle").setHorizontalAlignment("center");
   sheet.getRange(35 + off, 7).setHorizontalAlignment("center");
   sheet.getRange(45 + off, 7).setValue(d.overall.label);
   texts.push(d.overall.label);
 
-  // ตัวอักษรในตารางขนาดเดียวกันทั้งหมด (ย่อทั้งตารางเท่ากันเฉพาะเมื่อมีข้อความยาวเกินคอลัมน์)
-  // ใหญ่สุดเท่าที่พอดีทั้งความกว้างคอลัมน์ชื่อวิชาและความสูงแถว (สูงสุด 16pt)
-  const maxByRow = Math.floor(rowH / 1.53);
-  const fontCap = Math.max(opts.baseFontSize, Math.min(16, maxByRow));
-  const size = Math.min(
-    pt01UniformFontSize_(texts, opts.nameColPx, fontCap),
-    pt01UniformFontSize_(headTexts, opts.colWidths[0] + opts.colWidths[1] + opts.colWidths[2], fontCap)
-  );
-  sheet.getRange(10, 1, need + 1, 9).setFontSize(size);
-  sheet.getRange(36 + off, 1, 10, 9).setFontSize(size);
+  // ตัวอักษรในตารางขนาดเดียวกันทั้งหมด = ใหญ่สุดที่พอดีความสูงแถว (สูงสุด 16pt); ข้อความที่ยาวเกินคอลัมน์ย่อเฉพาะเซลล์นั้น
+  const maxByRow = Math.floor(rowH / 1.4);
+  const size = Math.max(opts.baseFontSize, Math.min(16, maxByRow));
+  sheet.getRange(10, 1, need + 1, 9).setFontSize(size).setVerticalAlignment("middle");
+  sheet.getRange(36 + off, 1, 10, 9).setFontSize(size).setVerticalAlignment("middle");
   sheet.getRange(35 + off, 7).setFontSize(size);
+  const shrink = (row, col, text, px) => {
+    const f = pt01FitSize_(text, px, size, 8);
+    if (f < size) sheet.getRange(row, col).setFontSize(f);
+  };
+  nameCells.forEach((c) => shrink(c.row, c.col, c.text, opts.colWidths[c.col - 1]));
+  headTexts.forEach((t, k) => shrink(10, k * 3 + 1, t, opts.colWidths[k * 3] + opts.colWidths[k * 3 + 1] + opts.colWidths[k * 3 + 2]));
+  left9.forEach((r, k) => shrink(36 + off + k, 1, r[0], opts.colWidths[0]));
+  shrink(45 + off, 7, d.overall.label, opts.colWidths[6]);
+  shrink(35 + off, 7, grpHead, opts.colWidths[6]);
+  // กลุ่มสาระ: หัวตารางใช้ grpSize
+  sheet.getRange(35 + off, 7, 1, 3).setFontSize(grpSize);
 
   sheet.getRange(47 + off, 1).setValue(opts.issueDateText);
   sheet.getRange(51 + off, 2).setValue("(" + opts.registrarName + ")");
@@ -9762,8 +9776,8 @@ const PT01_PHOTO_MARGIN_PX = 4;
 const PT01_ROW_MIN = 22;
 const PT01_ROW_MAX = 34;
 const PT01_FIXED_ROWS = [
-  [1, 1, 156], [2, 1, 34], [3, 5, 22], [8, 1, 24], [9, 1, 36], [10, 1, 24],
-  [35, 1, 46], [36, 10, 23], [46, 1, 6], [47, 1, 26], [51, 2, 26], [53, 1, 52], [54, 1, 26],
+  [1, 1, 156], [2, 1, 34], [3, 5, 22], [8, 1, 24], [9, 1, 38], [10, 1, 24],
+  [35, 1, 36], [36, 10, 23], [46, 1, 6], [47, 1, 26], [51, 2, 26], [53, 1, 52], [54, 1, 26],
 ];
 const PT01_PHOTO_FIRST_ROW = 48;
 const PT01_PHOTO_ROWS = 3; // แถว 48-50 เท่านั้นที่ปรับได้
