@@ -6669,7 +6669,7 @@ function handleGetEnrollmentStats() {
     else if (st.Gender === "หญิง") row.female++;
   });
 
-  return { status: "success", data: { year: current.Year, classes: classes } };
+  return { status: "success", data: { year: current.Year, academicYearId: yearId, classes: classes } };
 }
 
 function handleGetAvailableStudents(academicYearId) {

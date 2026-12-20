@@ -299,6 +299,8 @@ async function deleteEnrollment(enrollmentId) {
 
 
 // ===== Dashboard จำนวนนักเรียนปีการศึกษาปัจจุบัน (ระดับ > สายชั้น > ห้อง) =====
+let statsData = null;
+let unenrolledList = [];
 const STATS_GRADE_ORDER = ["อนุบาล 1", "อนุบาล 2", "อนุบาล 3", "ป.1", "ป.2", "ป.3", "ป.4", "ป.5", "ป.6"];
 
 function statsLevelOf(gradeLevel) {
@@ -317,7 +319,9 @@ async function loadStats() {
       body.innerHTML = `<tr><td colspan="5" class="text-center text-red-500 py-4">${result.message}</td></tr>`;
       return;
     }
+    statsData = result.data;
     renderStats(result.data);
+    loadUnenrolled();
   } catch (err) {
     body.innerHTML = '<tr><td colspan="5" class="text-center text-red-500 py-4">เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ</td></tr>';
   }
@@ -373,4 +377,122 @@ function renderStats(data) {
 
 function escHtmlStats(t) {
   return String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+
+// ===== นักเรียนที่ยังไม่จัดเข้าห้อง (สถานะกำลังศึกษา ปีปัจจุบัน) =====
+async function loadUnenrolled() {
+  const box = document.getElementById("unenrolledCard");
+  if (!statsData) return;
+  try {
+    const result = await callApi("getAvailableStudents", { academicYearId: statsData.academicYearId });
+    if (result.status !== "success") {
+      box.classList.add("hidden"); // เช่น ผู้ช่วยนายทะเบียนไม่มีสิทธิ์จัดห้อง -> ไม่แสดงการ์ดนี้
+      return;
+    }
+    unenrolledList = (result.data || []).slice().sort((a, b) => String(a.studentId).localeCompare(String(b.studentId), undefined, { numeric: true }));
+    const n = unenrolledList.length;
+    box.classList.remove("hidden");
+    box.innerHTML = n
+      ? `<button type="button" onclick="openUnenrolledModal()" class="w-full text-left bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100 rounded-xl px-4 py-3 transition flex items-center justify-between">
+           <span><i class="fa-solid fa-user-clock mr-2"></i>นักเรียนที่ยังไม่จัดเข้าห้อง <span class="text-2xl font-bold ml-2">${n.toLocaleString("th-TH")}</span> คน</span>
+           <span class="text-xs">กดเพื่อดูรายชื่อและจัดเข้าห้อง <i class="fa-solid fa-chevron-right ml-1"></i></span></button>`
+      : `<div class="bg-green-50 border border-green-300 text-green-700 rounded-xl px-4 py-3"><i class="fa-solid fa-circle-check mr-2"></i>จัดนักเรียนเข้าห้องครบทุกคนแล้ว (สถานะกำลังศึกษา)</div>`;
+  } catch (err) {
+    box.classList.add("hidden");
+  }
+}
+
+function openUnenrolledModal() {
+  if (!unenrolledList.length || !statsData) return;
+  const classes = statsData.classes.slice().sort((a, b) => {
+    const ga = STATS_GRADE_ORDER.indexOf(a.gradeLevel), gb = STATS_GRADE_ORDER.indexOf(b.gradeLevel);
+    return ga - gb || Number(a.roomNumber) - Number(b.roomNumber);
+  });
+  const roomOpts = (selected) =>
+    '<option value="">- เลือกห้อง -</option>' +
+    classes
+      .map((c) => `<option value="${escHtmlStats(c.classId)}" ${selected === c.classId ? "selected" : ""}>${escHtmlStats(c.gradeLevel + "/" + c.roomNumber)} (มี ${c.total} คน)</option>`)
+      .join("");
+  const rows = unenrolledList
+    .map(
+      (s) => `<tr class="border-t border-gray-100">
+        <td class="px-2 py-1.5 text-center"><input type="checkbox" class="un-check w-4 h-4" data-id="${escHtmlStats(s.studentId)}" checked></td>
+        <td class="px-2 py-1.5 font-medium">${escHtmlStats(s.studentId)}</td>
+        <td class="px-2 py-1.5 text-left">${escHtmlStats(s.fullName)}</td>
+        <td class="px-2 py-1.5"><select class="un-room border border-gray-300 rounded px-2 py-1 text-sm" data-id="${escHtmlStats(s.studentId)}">${roomOpts("")}</select></td></tr>`
+    )
+    .join("");
+  Swal.fire({
+    title: "นักเรียนที่ยังไม่จัดเข้าห้อง " + unenrolledList.length + " คน",
+    width: 760,
+    showCancelButton: true,
+    confirmButtonText: "จัดเข้าห้อง",
+    cancelButtonText: "ปิด",
+    confirmButtonColor: "#268244",
+    html: `<div class="text-left text-sm">
+      <div class="flex flex-wrap items-center gap-2 mb-2">
+        <label class="text-gray-600">กำหนดห้องให้ทุกคนที่ติ๊ก:</label>
+        <select id="unBulkRoom" class="border border-gray-300 rounded px-2 py-1 text-sm">${roomOpts("")}</select>
+        <span class="text-xs text-gray-400">เลขที่เรียงต่อท้ายห้อง ตามเลขประจำตัวนักเรียน</span>
+      </div>
+      <div class="max-h-96 overflow-y-auto border border-gray-100 rounded-lg">
+        <table class="w-full"><thead class="bg-gray-50 text-gray-500 text-xs sticky top-0"><tr>
+          <th class="px-2 py-2 w-10"><input type="checkbox" id="unCheckAll" class="w-4 h-4" checked></th>
+          <th class="px-2 py-2 text-left">เลขประจำตัว</th><th class="px-2 py-2 text-left">ชื่อ-นามสกุล</th><th class="px-2 py-2 text-left">ห้อง</th></tr></thead>
+        <tbody>${rows}</tbody></table>
+      </div></div>`,
+    didOpen: (el) => {
+      el.querySelector("#unCheckAll").addEventListener("change", (e) =>
+        el.querySelectorAll(".un-check").forEach((c) => (c.checked = e.target.checked))
+      );
+      el.querySelector("#unBulkRoom").addEventListener("change", (e) => {
+        if (!e.target.value) return;
+        el.querySelectorAll(".un-check").forEach((c) => {
+          if (c.checked) el.querySelector('.un-room[data-id="' + c.dataset.id + '"]').value = e.target.value;
+        });
+      });
+    },
+    preConfirm: () => {
+      const el = Swal.getHtmlContainer();
+      const byClass = {};
+      let missingRoom = 0;
+      el.querySelectorAll(".un-check").forEach((c) => {
+        if (!c.checked) return;
+        const room = el.querySelector('.un-room[data-id="' + c.dataset.id + '"]').value;
+        if (!room) { missingRoom++; return; }
+        (byClass[room] = byClass[room] || []).push(c.dataset.id);
+      });
+      const total = Object.keys(byClass).reduce((n, k) => n + byClass[k].length, 0);
+      if (!total) { Swal.showValidationMessage("ติ๊กนักเรียนและเลือกห้องอย่างน้อย 1 คน"); return false; }
+      if (missingRoom) { Swal.showValidationMessage("มี " + missingRoom + " คนที่ติ๊กไว้แต่ยังไม่ได้เลือกห้อง"); return false; }
+      return byClass;
+    },
+  }).then(async (r) => {
+    if (r.isConfirmed) await submitUnenrolled(r.value);
+  });
+}
+
+async function submitUnenrolled(byClass) {
+  Swal.fire({ title: "กำลังบันทึก...", allowOutsideClick: false, showConfirmButton: false, didOpen: () => Swal.showLoading() });
+  let done = 0;
+  const failed = [];
+  for (const classId of Object.keys(byClass)) {
+    try {
+      const res = await callApi("addEnrollmentsBulk", { studentIds: byClass[classId], classId, academicYearId: statsData.academicYearId });
+      if (res.status === "success") done += byClass[classId].length;
+      else failed.push(res.message);
+    } catch (err) {
+      failed.push("เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ");
+    }
+  }
+  clearApiCache("getClassesPageData");
+  await Swal.fire({
+    icon: failed.length ? (done ? "warning" : "error") : "success",
+    title: "จัดเข้าห้องสำเร็จ " + done + " คน",
+    text: failed.length ? "มีบางห้องไม่สำเร็จ: " + failed.join(", ") : "",
+    confirmButtonColor: "#268244",
+  });
+  loadStats();
+  if (document.getElementById("classFilter").value) loadEnrollments();
 }
