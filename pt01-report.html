@@ -34,6 +34,18 @@
 
       <div class="bg-white rounded-xl shadow p-5 mb-4">
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-gray-600 mb-1">ประเภทใบรับรอง</label>
+            <select id="docTypeSelect" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
+              <option value="transcript">ใบรับรองผลการเรียน</option>
+              <option value="status">ใบรับรองสถานภาพนักเรียน</option>
+              <option value="conduct">ใบรับรองความประพฤติ</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-gray-600 mb-1">ข้อความสถานภาพ (ใช้กับทุกคนที่ยังไม่ได้แก้รายคน)</label>
+            <input id="statusTextDefault" type="text" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
+          </div>
           <div>
             <label class="block text-xs font-medium text-gray-600 mb-1">ระดับชั้น</label>
             <select id="gradeFilter" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
@@ -83,10 +95,11 @@
                 <th class="px-3 py-2 text-left">ชื่อ - สกุล</th>
                 <th class="px-3 py-2 text-center w-24">เกรดเฉลี่ยรวม</th>
                 <th class="px-3 py-2 text-left">ความพร้อมข้อมูล</th>
+                <th class="px-3 py-2 text-left w-72">ข้อความสถานภาพ (แก้รายคนได้)</th>
               </tr>
             </thead>
             <tbody id="studentBody">
-              <tr><td colspan="6" class="px-3 py-8 text-center text-gray-400"><i class="fa-solid fa-circle-notch fa-spin text-wprimary"></i> กำลังโหลดข้อมูล...</td></tr>
+              <tr><td colspan="7" class="px-3 py-8 text-center text-gray-400"><i class="fa-solid fa-circle-notch fa-spin text-wprimary"></i> กำลังโหลดข้อมูล...</td></tr>
             </tbody>
           </table>
         </div>

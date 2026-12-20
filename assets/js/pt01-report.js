@@ -6,6 +6,33 @@
 
 let pt01Data = null;
 const PT01_DIRECTOR_DEFAULT = "นายธนพงศ์ สุขะ";
+// ข้อความสถานภาพเริ่มต้นของแต่ละประเภท (ต้องตรงกับ pt01DefaultStatusText_ ใน รหัส.js)
+const pt01Edited = {}; // studentId -> true เมื่อผู้ใช้แก้ข้อความรายคนเอง
+
+function pt01DefaultStatusText(docType, gradeLevel, year) {
+  const g = "กำลังศึกษาชั้นประถมศึกษาปีที่ " + String(gradeLevel).replace("ป.", "");
+  if (docType === "status") return g + " ปีการศึกษา " + year + " มีสถานภาพเป็นนักเรียนของโรงเรียนนี้จริง";
+  if (docType === "conduct") return g + " เป็นผู้มีความประพฤติเรียบร้อย ไม่เคยถูกลงโทษทางวินัย";
+  return g + " มีความประพฤติเรียบร้อย โดยมีผลการเรียนดังนี้";
+}
+
+// ข้อความตั้งต้นของนักเรียน 1 คน: ช่องรวมด้านบน (ถ้าผู้ใช้พิมพ์เอง) > ค่าเริ่มต้นตามประเภท
+function pt01BaseStatusText(gradeLevel) {
+  const docType = document.getElementById("docTypeSelect").value;
+  const typed = document.getElementById("statusTextDefault").dataset.touched === "1" ? document.getElementById("statusTextDefault").value.trim() : "";
+  return typed || pt01DefaultStatusText(docType, gradeLevel, pt01Data ? pt01Data.currentYear : "");
+}
+
+// เปลี่ยนประเภท -> อัปเดตช่องรวม + ช่องรายคนที่ผู้ใช้ยังไม่ได้แก้เอง
+function pt01ApplyDocType() {
+  const docType = document.getElementById("docTypeSelect").value;
+  const box = document.getElementById("statusTextDefault");
+  const grade = document.getElementById("gradeFilter").value || "ป.6";
+  if (box.dataset.touched !== "1") box.value = pt01DefaultStatusText(docType, grade, pt01Data ? pt01Data.currentYear : "");
+  document.querySelectorAll(".pt01-status").forEach((inp) => {
+    if (!pt01Edited[inp.dataset.student]) inp.value = pt01BaseStatusText(inp.dataset.grade);
+  });
+}
 
 function pt01Esc(v) {
   return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -28,10 +55,16 @@ document.addEventListener("DOMContentLoaded", async function () {
   document.getElementById("directorName").addEventListener("change", (e) => pt01Store("pt01_director", e.target.value.trim()));
   document.getElementById("gradeFilter").addEventListener("change", () => {
     renderRoomOptions();
+    pt01ApplyDocType();
     renderStudents();
   });
   document.getElementById("roomFilter").addEventListener("change", renderStudents);
   document.getElementById("modeSelect").addEventListener("change", renderModeHint);
+  document.getElementById("docTypeSelect").addEventListener("change", pt01ApplyDocType);
+  document.getElementById("statusTextDefault").addEventListener("input", (e) => {
+    e.target.dataset.touched = "1";
+    pt01ApplyDocType();
+  });
   document.getElementById("checkAll").addEventListener("change", (e) => {
     document.querySelectorAll(".pt01-check").forEach((cb) => (cb.checked = e.target.checked));
     updateSummary();
@@ -45,7 +78,7 @@ async function loadPt01Data() {
   try {
     const result = await callApi("getPt01PageData", {});
     if (result.status !== "success") {
-      document.getElementById("studentBody").innerHTML = `<tr><td colspan="6" class="px-3 py-8 text-center text-red-500">${pt01Esc(result.message)}</td></tr>`;
+      document.getElementById("studentBody").innerHTML = `<tr><td colspan="7" class="px-3 py-8 text-center text-red-500">${pt01Esc(result.message)}</td></tr>`;
       return;
     }
     pt01Data = result.data;
@@ -56,9 +89,10 @@ async function loadPt01Data() {
     gradeSel.innerHTML = grades.map((g) => `<option value="${pt01Esc(g)}">${pt01Esc(g)}</option>`).join("");
     if (grades.indexOf("ป.6") !== -1) gradeSel.value = "ป.6";
     renderRoomOptions();
+    pt01ApplyDocType();
     renderStudents();
   } catch (err) {
-    document.getElementById("studentBody").innerHTML = `<tr><td colspan="6" class="px-3 py-8 text-center text-red-500">เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ</td></tr>`;
+    document.getElementById("studentBody").innerHTML = `<tr><td colspan="7" class="px-3 py-8 text-center text-red-500">เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ</td></tr>`;
   }
 }
 
@@ -96,7 +130,7 @@ function renderStudents() {
   const showRoomHead = list.length > 1;
   let html = "";
   list.forEach((c) => {
-    if (showRoomHead) html += `<tr class="bg-gray-100"><td colspan="6" class="px-3 py-1.5 text-xs font-semibold text-gray-700">ห้อง ${pt01Esc(c.gradeLevel + "/" + c.roomNumber)} (${c.students.length} คน)</td></tr>`;
+    if (showRoomHead) html += `<tr class="bg-gray-100"><td colspan="7" class="px-3 py-1.5 text-xs font-semibold text-gray-700">ห้อง ${pt01Esc(c.gradeLevel + "/" + c.roomNumber)} (${c.students.length} คน)</td></tr>`;
     c.students.forEach((s) => {
       const issues = [];
       if (s.missingYears.length) issues.push(`<span class="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-700 text-xs mr-1 mb-0.5">ยังไม่มีผล ${pt01Esc(s.missingYears.join(", "))}</span>`);
@@ -109,12 +143,16 @@ function renderStudents() {
         <td class="px-3 py-2">${pt01Esc(s.fullName)}</td>
         <td class="px-3 py-2 text-center">${pt01Esc(s.overallGpa || "-")}</td>
         <td class="px-3 py-2">${ok ? '<span class="text-xs text-green-700"><i class="fa-solid fa-circle-check mr-1"></i>พร้อม</span>' : issues.join("")}</td>
+        <td class="px-3 py-2"><input type="text" class="pt01-status w-full text-xs border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-2 focus:ring-wprimary/30" data-student="${pt01Esc(s.studentId)}" data-grade="${pt01Esc(c.gradeLevel)}" value="${pt01Esc(pt01Edited[s.studentId] || pt01BaseStatusText(c.gradeLevel))}"></td>
       </tr>`;
     });
   });
-  if (!html) html = `<tr><td colspan="6" class="px-3 py-8 text-center text-gray-400">ไม่มีนักเรียน</td></tr>`;
+  if (!html) html = `<tr><td colspan="7" class="px-3 py-8 text-center text-gray-400">ไม่มีนักเรียน</td></tr>`;
   body.innerHTML = html;
   document.querySelectorAll(".pt01-check").forEach((cb) => cb.addEventListener("change", updateSummary));
+  document.querySelectorAll(".pt01-status").forEach((inp) =>
+    inp.addEventListener("input", (e) => (pt01Edited[e.target.dataset.student] = e.target.value))
+  );
   updateSummary();
 }
 
@@ -158,6 +196,12 @@ async function issueSelected() {
   const directorName = document.getElementById("directorName").value.trim();
   const issueDate = document.getElementById("issueDate").value;
   const mode = document.getElementById("modeSelect").value;
+  const docType = document.getElementById("docTypeSelect").value;
+  const statusTexts = {};
+  document.querySelectorAll(".pt01-status").forEach((inp) => {
+    const v = inp.value.trim();
+    if (v) statusTexts[inp.dataset.student] = v;
+  });
   if (!registrarName || !directorName) {
     Swal.fire({ icon: "warning", title: "กรุณากรอกชื่อผู้ลงนาม", text: "ต้องระบุชื่อนายทะเบียนและผู้อำนวยการ", confirmButtonColor: "#268244" });
     return;
@@ -185,6 +229,7 @@ async function issueSelected() {
     html:
       `<div class="text-sm text-left">` +
       `<p>${groups.length > 1 ? "ทั้งระดับชั้น " + groups.length + " ห้อง (ดาวน์โหลดไฟล์ละห้อง)" : "ห้อง " + pt01Esc(groups[0].cls.gradeLevel + "/" + groups[0].cls.roomNumber)}</p>` +
+      `<p>ประเภท: <b>${pt01Esc(document.getElementById("docTypeSelect").selectedOptions[0].textContent)}</b></p>` +
       `<p>เลขที่: <b>${pt01Esc(modeText)}</b></p>` +
       `<p>ผู้ลงนาม: ${pt01Esc(registrarName)} / ${pt01Esc(directorName)}</p>` +
       (warnList.length
@@ -214,6 +259,8 @@ async function issueSelected() {
         classId: g.cls.classId,
         studentIds: g.studentIds,
         mode: mode,
+        docType: docType,
+        statusTexts: statusTexts,
         issueDate: issueDate,
         registrarName: registrarName,
         directorName: directorName,

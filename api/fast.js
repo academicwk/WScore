@@ -29,7 +29,7 @@ const DEFAULT_TABLES = {
   "getCurriculumPageData|": ["CurriculumYears"], // หลักสูตรรายปี (19 ธ.ค. 2569)
   "getHistoricalEntryPageData|": ["CurriculumYears", "HistoricalResults"], // ผลการเรียนย้อนหลัง (19 ธ.ค. 2569)
   "getHistoricalStudentPageData|": ["CurriculumYears", "HistoricalResults"], // ผลย้อนหลังรายคน (19 ธ.ค. 2569)
-  "getPt01PageData|": ["CurriculumYears", "HistoricalResults"], // ออก ปถ.01 (20 ธ.ค. 2569)
+  "getPt01PageData|": ["CurriculumYears", "HistoricalResults", "TeachingAssignments"], // ออก ปถ.01 (20 ธ.ค. 2569)
 };
 
 function cfg() {

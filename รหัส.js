@@ -9317,6 +9317,21 @@ function pt01GradeWord_(n) {
   return "ประถมศึกษาปีที่ " + n;
 }
 
+// ประเภทใบรับรอง (เลือกตอนออกเอกสาร) -> ชื่อเรื่องกลางหน้า
+const PT01_DOC_TYPES = {
+  transcript: "ใบรับรองผลการเรียน",
+  status: "ใบรับรองสถานภาพนักเรียน",
+  conduct: "ใบรับรองความประพฤติ",
+};
+
+// ข้อความ "มีสถานภาพทางการเรียนดังนี้ ..." เริ่มต้นของแต่ละประเภท (ผู้ใช้แก้รายคนได้ที่หน้าเว็บ)
+function pt01DefaultStatusText_(docType, gradeNumber, year) {
+  const g = "กำลังศึกษาชั้น" + pt01GradeWord_(gradeNumber);
+  if (docType === "status") return g + " ปีการศึกษา " + year + " มีสถานภาพเป็นนักเรียนของโรงเรียนนี้จริง";
+  if (docType === "conduct") return g + " เป็นผู้มีความประพฤติเรียบร้อย ไม่เคยถูกลงโทษทางวินัย";
+  return g + " มีความประพฤติเรียบร้อย โดยมีผลการเรียนดังนี้";
+}
+
 /**
  * ข้อมูลที่ใช้ร่วมกันของทุกคน (อ่านครั้งเดียวต่อคำขอ)
  */
@@ -9349,8 +9364,26 @@ function pt01Context_() {
   });
   const studentById = {};
   getSheetData("Students").forEach((s) => (studentById[String(s.StudentID).trim()] = s));
+  // ปีปัจจุบัน: รายวิชาที่แต่ละห้องเรียนจริง (ตารางสอน) + ห้องของนักเรียนแต่ละคน
+  const taByClass = {};
+  getSheetData("TeachingAssignments").forEach((r) => {
+    if (String(r.AcademicYearID).trim() !== String(info.currentYearId)) return;
+    const c = String(r.ClassID).trim();
+    (taByClass[c] = taByClass[c] || []).push(String(r.SubjectID).trim());
+  });
+  const curClassIds = {};
+  getCachedSheetData("Classes", 1800).forEach((c) => {
+    if (String(c.AcademicYearID) === String(info.currentYearId)) curClassIds[String(c.ClassID)] = true;
+  });
+  const classOfStudent = {};
+  getActiveEnrollments().forEach((e) => {
+    const c = String(e.ClassID).trim();
+    if (curClassIds[c]) classOfStudent[String(e.StudentID).trim()] = c;
+  });
   return {
     info: info,
+    taByClass: taByClass,
+    classOfStudent: classOfStudent,
     currentYearId: String(info.currentYearId),
     currentYear: cur ? Number(cur.Year) : NaN,
     yearIdByYear: yearIdByYear,
@@ -9420,6 +9453,38 @@ function buildPt01Data_(ctx, studentId, currentGradeLevel) {
           )
         );
       }
+    } else if (gn === g) {
+      // ปีปัจจุบัน: แสดงรายวิชาที่กำลังเรียน (ตารางสอนของห้อง ไม่มีตารางสอน -> หลักสูตรของชั้น) โดยยังไม่มีผลการเรียน
+      const cur = (ctx.curriculum[yearId] || {})[label] || {};
+      const fromTa = ctx.taByClass[ctx.classOfStudent[sid] || ""] || [];
+      const ids = fromTa.length ? fromTa : Object.keys(cur);
+      const seen = {};
+      ids.forEach((raw) => {
+        const subjectId = String(raw || "").trim();
+        if (!subjectId || seen[subjectId]) return;
+        seen[subjectId] = true;
+        const c = cur[subjectId] || {};
+        const fallback = ctx.subjectById[subjectId] || {};
+        const subjectName = own(c.name) || own(fallback.SubjectName) || subjectId;
+        const subjectType = own(c.type) || own(fallback.SubjectType);
+        if (subjectType === "กิจกรรมพัฒนาผู้เรียน") return;
+        const creditRaw = c.credit !== undefined && own(c.credit) !== "" ? c.credit : fallback.Credit;
+        rows.push({
+          subjectId: subjectId,
+          subjectName: subjectName,
+          subjectType: subjectType,
+          hours: Math.round((Number(creditRaw) || 0) * 40),
+          grade: "",
+          gradeNum: null,
+          OrderIndex: c.orderIndex,
+        });
+      });
+      rows.sort((a, b) =>
+        pp1SubjectCompare_(
+          { SubjectType: a.subjectType, SubjectID: a.subjectId, SubjectName: a.subjectName, OrderIndex: a.OrderIndex },
+          { SubjectType: b.subjectType, SubjectID: b.subjectId, SubjectName: b.subjectName, OrderIndex: b.OrderIndex }
+        )
+      );
     }
     return {
       gradeNumber: gn,
@@ -9467,7 +9532,9 @@ function buildPt01Data_(ctx, studentId, currentGradeLevel) {
       motherName: own(st.MotherName),
     },
     currentGradeLevel: "ป." + g,
-    statusText: "กำลังศึกษาชั้น" + pt01GradeWord_(g) + " มีความประพฤติเรียบร้อย โดยมีผลการเรียนดังนี้",
+    gradeNumber: g,
+    currentYear: isNaN(ctx.currentYear) ? "" : String(ctx.currentYear),
+    statusText: pt01DefaultStatusText_("transcript", g, ctx.currentYear),
     blockLabel: blockLabel,
     columns: columns,
     basicSummary: basicSummary,
@@ -9558,7 +9625,6 @@ function fillPt01Sheet_(sheet, d, opts) {
   const cap = LAST - FIRST + 1;
   const colRows = d.columns.map((c) => {
     const out = [];
-    if (!c.isDone) return out;
     if (c.basic.length) {
       out.push({ head: "รายวิชาพื้นฐาน" });
       c.basic.forEach((r) => out.push(r));
@@ -9580,6 +9646,7 @@ function fillPt01Sheet_(sheet, d, opts) {
   const rowH = pt01FitPage_(sheet, FIRST, need, opts);
 
   pt01SetLabeled_(sheet.getRange("A1"), "เลขที่ ", opts.docNoText);
+  if (opts.docTitle) sheet.getRange("A2").setValue(opts.docTitle);
   pt01SetLabeled_(sheet.getRange("A5"), "ขอรับรองว่า  ", d.student.fullName);
   pt01SetLabeled_(sheet.getRange("E5"), "เลขประจำตัวประชาชน  ", d.student.citizenId);
   pt01SetLabeled_(sheet.getRange("A6"), "เลขประจำตัว ", d.student.studentId);
@@ -9643,18 +9710,28 @@ function fillPt01Sheet_(sheet, d, opts) {
   sheet.getRange(36 + off, 8, 10, 2).setValues(right);
   sheet.getRange(36 + off, 8, 10, 1).setNumberFormat("0");
   sheet.getRange(36 + off, 9, 10, 1).setNumberFormat("0.00");
-  sheet.getRange(35 + off, 7).setValue("กลุ่มสาระการเรียนรู้ (" + d.blockLabel + ")");
+  const grpHead = "กลุ่มสาระการเรียนรู้ (" + d.blockLabel + ")";
+  sheet.getRange(35 + off, 7).setValue(grpHead);
   sheet.getRange(35 + off, 8, 1, 2).setValues([["หน่วย\nน้ำหนัก\nรวม", "ผลการ\nเรียน\nเฉลี่ย"]]);
+  // ขนาดอักษรหัวตารางกลุ่มสาระ = ใหญ่สุดที่พอดีทั้ง 3 คอลัมน์ (ไม่เกิน 11pt)
+  const grpSize = Math.min(
+    11,
+    pt01UniformFontSize_([grpHead], opts.colWidths[6], 11),
+    pt01UniformFontSize_(["หน่วย", "น้ำหนัก", "รวม"], opts.colWidths[7], 11),
+    pt01UniformFontSize_(["ผลการ", "เรียน", "เฉลี่ย"], opts.colWidths[8], 11)
+  );
   // ตารางกลุ่มสาระ: ไม่มีเส้นแนวนอนด้านใน (เหลือเส้นใต้หัวตารางและเส้นเหนือแถวสุดท้าย)
   sheet.getRange(36 + off, 7, 9, 3).setBorder(null, null, null, null, null, false);
   // หัวตารางรายวิชา: ข้อความตัดบรรทัดพอดีคอลัมน์แคบ ความสูงแถวเท่าความสูงข้อความ
+  const colHeadSize = Math.min(11, pt01UniformFontSize_(["เวลา/", "ชั่วโมง", "ผลการ", "เรียน"], opts.colWidths[1], 11));
   ["B9:C9", "E9:F9", "H9:I9"].forEach((a1) => {
-    sheet.getRange(a1).setFontSize(10).setWrap(true).setVerticalAlignment("middle").setHorizontalAlignment("center");
+    sheet.getRange(a1).setFontSize(colHeadSize).setWrap(true).setVerticalAlignment("middle").setHorizontalAlignment("center");
   });
   sheet.getRange(9, 2, 1, 2).setValues([["เวลา/\nชั่วโมง", "ผลการ\nเรียน"]]);
   sheet.getRange(9, 5, 1, 2).setValues([["เวลา/\nชั่วโมง", "ผลการ\nเรียน"]]);
   sheet.getRange(9, 8, 1, 2).setValues([["เวลา/\nชั่วโมง", "ผลการ\nเรียน"]]);
-  sheet.getRange(35 + off, 8, 1, 2).setFontSize(10).setWrap(true).setVerticalAlignment("middle").setHorizontalAlignment("center");
+  sheet.getRange(35 + off, 7, 1, 3).setFontSize(grpSize).setWrap(true).setVerticalAlignment("middle").setHorizontalAlignment("center");
+  sheet.getRange(35 + off, 7).setHorizontalAlignment("center");
   sheet.getRange(45 + off, 7).setValue(d.overall.label);
   texts.push(d.overall.label);
 
@@ -9689,7 +9766,9 @@ const PT01_FIXED_ROWS = [
   [35, 1, 46], [36, 10, 23], [46, 1, 6], [47, 1, 26], [51, 2, 26], [53, 1, 52], [54, 1, 26],
 ];
 const PT01_PHOTO_FIRST_ROW = 48;
-const PT01_PHOTO_ROWS = 3; // แถว 48-50 (แถว 51-52 เป็นของลายเซ็น 26px x2 อยู่ในตาราง PT01_FIXED_ROWS)
+const PT01_PHOTO_ROWS = 3; // แถว 48-50 เท่านั้นที่ปรับได้
+// รูปถ่ายฝั่งซ้ายกินพื้นที่ลงไปถึงแถว 53 ได้ (คอลัมน์ A ว่าง) = แถว 51-52 ลายเซ็น 26x2 + แถว 53 เว้น 52
+const PT01_PHOTO_BELOW_PX = 104;
 
 function pt01FixedHeights_(photoRowsH) {
   let fixed = photoRowsH * 1;
@@ -9705,7 +9784,7 @@ function pt01FitPage_(sheet, first, need, opts) {
   const kW = PT01_PRINT_W / W; // อัตราย่อเมื่อพอดีความกว้าง
   // ความสูงที่ต้องใช้ให้ได้ 4 ซม. จริง + ขอบ -> 3 แถว (48-50) รวมกับแถวลายเซ็น 51-52 (26x2) ต้องสูงเท่านี้
   const photoNeed = Math.ceil(((PT01_PHOTO_CM_H / 2.54) * 96) / kW) + PT01_PHOTO_MARGIN_PX;
-  const photoRowsH = Math.max(3 * 26, photoNeed - 2 * 26);
+  const photoRowsH = Math.max(3 * 18, photoNeed - PT01_PHOTO_BELOW_PX);
   const fixed = pt01FixedHeights_(photoRowsH);
   const ideal = Math.floor((W * (PT01_PRINT_H / PT01_PRINT_W) - fixed) / need);
   const rowH = Math.max(PT01_ROW_MIN, Math.min(PT01_ROW_MAX, ideal));
@@ -9842,6 +9921,8 @@ function handleGeneratePt01Report(body) {
   const mode = ["new", "reprint", "draft"].indexOf(body.mode) !== -1 ? body.mode : "new";
   const registrarName = String(body.registrarName || "").trim();
   const directorName = String(body.directorName || "").trim();
+  const docType = PT01_DOC_TYPES[body.docType] ? body.docType : "transcript";
+  const statusTexts = body.statusTexts && typeof body.statusTexts === "object" ? body.statusTexts : {};
   if (!classId) return { status: "error", message: "กรุณาเลือกห้องเรียน" };
   if (!registrarName || !directorName) return { status: "error", message: "กรุณากรอกชื่อนายทะเบียนและผู้อำนวยการ" };
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(body.issueDate || "").trim());
@@ -9865,6 +9946,10 @@ function handleGeneratePt01Report(body) {
   const errors = [];
   enrolls.forEach((e) => {
     const d = buildPt01Data_(ctx, e.StudentID, gradeLevel);
+    if (!d.error) {
+      const custom = String(statusTexts[String(e.StudentID).trim()] || "").trim();
+      d.statusText = custom || pt01DefaultStatusText_(docType, d.gradeNumber, ctx.currentYear);
+    }
     if (d.error) errors.push(String(e.StudentID) + ": " + d.error);
     else entries.push({ studentId: d.student.studentId, fullName: d.student.fullName, classId: classId, gradeLevel: gradeLevel, data: d });
   });
@@ -9905,6 +9990,7 @@ function handleGeneratePt01Report(body) {
       const no = res ? res.numbers[en.studentId] : "";
       fillPt01Sheet_(sh, en.data, {
         docNoText: (no ? no : "        ") + "/" + issueYear,
+        docTitle: PT01_DOC_TYPES[docType],
         issueDateText: issueDateText,
         registrarName: registrarName,
         directorName: directorName,
