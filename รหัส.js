@@ -9257,7 +9257,7 @@ function setupSessionCleanupTrigger() {
 //   - กลุ่มสาระ = พื้นฐาน + เพิ่มเติม ตามอักษรตัวแรกของรหัสวิชา
 // เลขที่: รันต่อเนื่องตามปี พ.ศ. ที่ออก บันทึกในชีต Pt01Issues (สร้างด้วย Pt01_1_CreateLog ใน CurriculumSetup.js)
 // =====================================================================
-const PT01_TEMPLATE_FILE_ID = "16U4PBDlGgorb3yDld7XgvaGtX7gEd12YTWnlNOn3c-E"; // แม่แบบ A4 รุ่น 20 ธ.ค. 2569 (ฟอนต์ Sarabun, รายวิชา 24 แถว)
+const PT01_TEMPLATE_FILE_ID = "19NGRPIbQn7u3C7RhDynrMi1X9jBF5Q3WPlMiduWJlS8"; // แม่แบบ A4 v2 (20 ธ.ค. 2569): Sarabun, กว้าง 936px, แถวรายวิชาปรับสูงอัตโนมัติ, ครุฑ 3 ซม.
 const PT01_LOG_SHEET = "Pt01Issues";
 const PT01_LOG_HEADERS = ["IssueID", "DocNo", "IssueYear", "StudentID", "StudentName", "ClassID", "GradeLevel", "IssueDate", "RegistrarName", "DirectorName", "Mode", "IssuedBy", "IssuedAt", "Status"];
 const PT01_THAI_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
@@ -9449,8 +9449,8 @@ function buildPt01Data_(ctx, studentId, currentGradeLevel) {
         { label: "คณิตศาสตร์พื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter(isMath)) },
         { label: "วิทยาศาสตร์และเทคโนโลยีพื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter(isSci)) },
         { label: "ภาษาอังกฤษพื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter(isEng)) },
-        { label: "คณิตศาสตร์/วิทยาศาสตร์และเทคโนโลยีพื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter((r) => isMath(r) || isSci(r))) },
-        { label: "คณิตศาสตร์/วิทยาศาสตร์ฯ/ภาษาอังกฤษพื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter((r) => isMath(r) || isSci(r) || isEng(r))) },
+        { label: "คณิตศาสตร์/วิทยาศาสตร์ฯ พื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter((r) => isMath(r) || isSci(r))) },
+        { label: "คณิต/วิทย์ฯ/ภาษาอังกฤษพื้นฐาน " + rangeLabel, ...pt01Avg_(doneBasic.filter((r) => isMath(r) || isSci(r) || isEng(r))) },
       ]
     : [];
   const yearAverages = done.map((c) => ({ label: "ผลการเรียนเฉลี่ย " + c.gradeLevel, ...pt01Avg_(c.basic.concat(c.extra)) }));
@@ -9550,7 +9550,7 @@ function pt01UniformFontSize_(texts, colPx, baseSize) {
  *   แถว 10 หัวปี (A/D/G) · แถว 11-34 รายวิชา 24 แถว (A ชื่อ, B ชั่วโมง, C เกรด / D-F / G-I)
  *   แถว 35 หัวกล่องกลุ่มสาระ (G-I) · แถว 36-44 คอลัมน์ A-C สรุปรายวิชาพื้นฐาน + แยกชั้นปี
  *   H36:I44 กลุ่มสาระ 9 กลุ่ม · แถว 45 ตลอดช่วงชั้น · A47 วันที่ออก · B51 นายทะเบียน · E51 ผู้อำนวยการ
- * opts = { docNoText, issueDateText, registrarName, directorName, nameColPx, baseFontSize }
+ * opts = { docNoText, issueDateText, registrarName, directorName, nameColPx, baseFontSize, colWidths, sheetWidthPx }
  */
 function fillPt01Sheet_(sheet, d, opts) {
   const FIRST = 11;
@@ -9569,9 +9569,12 @@ function fillPt01Sheet_(sheet, d, opts) {
     }
     return out;
   });
-  const need = Math.max(cap, ...colRows.map((x) => x.length));
-  const off = need - cap; // เกิน 24 แถว -> แทรกแถว (หน้ากระดาษย่อลงเล็กน้อย)
+  // จำนวนแถวรายวิชาตามจริง (อย่างน้อย 12): ไม่พอ -> แทรกแถว, เหลือ -> ลบแถวว่างทิ้ง แล้วปรับความสูงแถวให้เต็มหน้า A4 พอดี
+  const need = Math.max(12, ...colRows.map((x) => x.length));
+  const off = need - cap;
   if (off > 0) sheet.insertRowsAfter(LAST, off);
+  else if (off < 0) sheet.deleteRows(FIRST + need, -off);
+  pt01FitPage_(sheet, FIRST, need, opts);
 
   pt01SetLabeled_(sheet.getRange("A1"), "เลขที่ ", opts.docNoText);
   pt01SetLabeled_(sheet.getRange("A5"), "ขอรับรองว่า  ", d.student.fullName);
@@ -9651,6 +9654,38 @@ function fillPt01Sheet_(sheet, d, opts) {
   sheet.getRange(47 + off, 1).setValue(opts.issueDateText);
   sheet.getRange(51 + off, 2).setValue("(" + opts.registrarName + ")");
   sheet.getRange(51 + off, 5).setValue("(" + opts.directorName + ")");
+}
+
+// พื้นที่พิมพ์ A4 (ขอบ 0.3 นิ้วทุกด้าน) เป็นพิกเซลจอ 96 dpi: กว้าง 7.67 นิ้ว สูง 11.09 นิ้ว
+const PT01_PRINT_W = 736.3;
+const PT01_PRINT_H = 1064.6;
+// ความสูงรวมของแถวในแม่แบบที่ไม่ใช่แถวรายวิชา (แถว 1-10 และ 35-54) — ต้องตรงกับแม่แบบ (สร้างจาก build.py รุ่น 20 ธ.ค. 2569)
+const PT01_FIXED_ROWS_H = 944;
+const PT01_GARUDA_CM = 3;
+
+// ปรับความสูงแถวรายวิชาให้สัดส่วนหน้าเท่ากับ A4 (เต็มความกว้าง ไม่เหลือขอบขวา) + ตราครุฑสูง 3 ซม. จริงบนกระดาษ กึ่งกลางหน้า
+function pt01FitPage_(sheet, first, need, opts) {
+  const W = opts.sheetWidthPx;
+  const ideal = Math.floor((W * (PT01_PRINT_H / PT01_PRINT_W) - PT01_FIXED_ROWS_H) / need);
+  const rowH = Math.max(24, Math.min(34, ideal));
+  sheet.setRowHeights(first, need, rowH);
+  const totalH = PT01_FIXED_ROWS_H + need * rowH;
+  const k = Math.min(PT01_PRINT_W / W, PT01_PRINT_H / totalH); // อัตราย่อตอนพิมพ์
+  try {
+    const img = sheet.getImages()[0];
+    if (!img) return;
+    const h = Math.round(((PT01_GARUDA_CM / 2.54) * 96) / k);
+    const w = Math.round((h * 659) / 738);
+    let x = Math.round((W - w) / 2);
+    let col = 1;
+    while (col < 9 && x >= opts.colWidths[col - 1]) {
+      x -= opts.colWidths[col - 1];
+      col++;
+    }
+    img.setHeight(h).setWidth(w).setAnchorCell(sheet.getRange(1, col)).setAnchorCellXOffset(x).setAnchorCellYOffset(2);
+  } catch (e) {
+    // ปรับครุฑไม่ได้ -> ใช้ขนาด/ตำแหน่งตามแม่แบบ (ไม่ให้การออกเอกสารล้ม)
+  }
 }
 
 function getPt01ReportsFolderId_() {
@@ -9814,7 +9849,9 @@ function handleGeneratePt01Report(body) {
     const ss = SpreadsheetApp.openById(copyFile.getId());
     const tpl = ss.getSheets()[0];
     const tplName = tpl.getName();
-    const nameColPx = tpl.getColumnWidth(1);
+    const colWidths = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => tpl.getColumnWidth(c));
+    const sheetWidthPx = colWidths.reduce((a, b) => a + b, 0);
+    const nameColPx = colWidths[0];
     const baseFontSize = tpl.getRange(12, 1).getFontSize() || 14;
     const sheets = entries.map((en, i) => (i === 0 ? tpl : tpl.copyTo(ss).setName(tplName + "_" + (i + 1))));
     perfMark("pt01.copySheets", t);
@@ -9829,6 +9866,8 @@ function handleGeneratePt01Report(body) {
         directorName: directorName,
         nameColPx: nameColPx,
         baseFontSize: baseFontSize,
+        colWidths: colWidths,
+        sheetWidthPx: sheetWidthPx,
       });
     });
     SpreadsheetApp.flush();
