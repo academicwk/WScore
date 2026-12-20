@@ -66,6 +66,10 @@ const ACTION_ROLES = {
   updateStudent: ["REGISTRAR"],
   deleteStudent: ["REGISTRAR"],
   getUsers: ["REGISTRAR"],
+  getUsersManagePage: ["REGISTRAR"],
+  addUserManaged: ["REGISTRAR"],
+  updateUserManaged: ["REGISTRAR"],
+  setUserPassword: ["REGISTRAR"],
   getHomeroomTeachers: ["REGISTRAR"],
   getClasses: ["REGISTRAR"],
   addClass: ["REGISTRAR"],
@@ -378,6 +382,18 @@ function doPost(e) {
         break;
       case "getUsers":
         result = handleGetUsers();
+        break;
+      case "getUsersManagePage":
+        result = handleGetUsersManagePage();
+        break;
+      case "addUserManaged":
+        result = handleAddUserManaged(body);
+        break;
+      case "updateUserManaged":
+        result = handleUpdateUserManaged(body);
+        break;
+      case "setUserPassword":
+        result = handleSetUserPassword(body);
         break;
       case "getHomeroomTeachers":
         result = handleGetHomeroomTeachers();

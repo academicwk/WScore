@@ -85,6 +85,13 @@ const MENU_CONFIG = [
     label: "ตั้งเวลาบันทึกคะแนน",
     href: "settings-grading-period.html",
   },
+  {
+    roles: ["REGISTRAR"],
+    group: "การตั้งค่า",
+    icon: "fa-users-gear",
+    label: "จัดการผู้ใช้งาน",
+    href: "users-manage.html",
+  },
 
   // กลุ่ม "จัดการข้อมูล"
   {
