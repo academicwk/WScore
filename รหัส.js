@@ -9659,17 +9659,41 @@ function fillPt01Sheet_(sheet, d, opts) {
 // พื้นที่พิมพ์ A4 (ขอบ 0.3 นิ้วทุกด้าน) เป็นพิกเซลจอ 96 dpi: กว้าง 7.67 นิ้ว สูง 11.09 นิ้ว
 const PT01_PRINT_W = 736.3;
 const PT01_PRINT_H = 1064.6;
-// ความสูงรวมของแถวในแม่แบบที่ไม่ใช่แถวรายวิชา (แถว 1-10 และ 35-54) — ต้องตรงกับแม่แบบ (สร้างจาก build.py รุ่น 20 ธ.ค. 2569)
-const PT01_FIXED_ROWS_H = 944;
-const PT01_GARUDA_CM = 3;
+// ความสูงแถวที่ไม่ใช่แถวรายวิชา (ตั้งตอนออกเอกสาร ไม่พึ่งค่าในแม่แบบ): [แถวเริ่มต้นในแม่แบบ, จำนวนแถว, ความสูง px]
+// แถว 48-52 ฝั่งซ้ายเว้นว่างสำหรับติดรูปถ่าย 3x4 ซม. (ไม่มีกรอบ) — ความสูงรวมคำนวณจากอัตราย่อพิมพ์ใน pt01FitPage_
+const PT01_PHOTO_CM_H = 4;
+const PT01_PHOTO_MARGIN_PX = 10;
+const PT01_ROW_MIN = 22;
+const PT01_ROW_MAX = 34;
+const PT01_FIXED_ROWS = [
+  [1, 1, 156], [2, 1, 34], [3, 5, 22], [8, 1, 24], [9, 1, 44], [10, 1, 24],
+  [35, 1, 44], [36, 10, 23], [46, 1, 8], [47, 1, 26], [51, 2, 26], [53, 1, 6], [54, 1, 26],
+];
+const PT01_PHOTO_FIRST_ROW = 48;
+const PT01_PHOTO_ROWS = 3; // แถว 48-50 (แถว 51-52 เป็นของลายเซ็น 26px x2 อยู่ในตาราง PT01_FIXED_ROWS)
 
-// ปรับความสูงแถวรายวิชาให้สัดส่วนหน้าเท่ากับ A4 (เต็มความกว้าง ไม่เหลือขอบขวา) + ตราครุฑสูง 3 ซม. จริงบนกระดาษ กึ่งกลางหน้า
+function pt01FixedHeights_(photoRowsH) {
+  let fixed = photoRowsH * 1;
+  PT01_FIXED_ROWS.forEach((r) => (fixed += r[1] * r[2]));
+  return fixed;
+}
+
+// ปรับความสูงแถวรายวิชาให้สัดส่วนหน้าเท่ากับ A4 (เต็มความกว้าง ขอบเท่ากัน) + ตราครุฑสูง 3 ซม. จริงบนกระดาษ กึ่งกลางหน้า
+// + เว้นที่ว่างฝั่งซ้ายล่างให้ติดรูป 3x4 ซม. (สูงอย่างน้อย 4 ซม. จริงบนกระดาษ + ขอบเล็กน้อย)
 function pt01FitPage_(sheet, first, need, opts) {
   const W = opts.sheetWidthPx;
-  const ideal = Math.floor((W * (PT01_PRINT_H / PT01_PRINT_W) - PT01_FIXED_ROWS_H) / need);
-  const rowH = Math.max(24, Math.min(34, ideal));
+  const off = need - 24; // แถวที่อยู่ใต้ตารางรายวิชาเลื่อนตามจำนวนแถวที่แทรก/ลบ
+  const kW = PT01_PRINT_W / W; // อัตราย่อเมื่อพอดีความกว้าง
+  // ความสูงที่ต้องใช้ให้ได้ 4 ซม. จริง + ขอบ -> 3 แถว (48-50) รวมกับแถวลายเซ็น 51-52 (26x2) ต้องสูงเท่านี้
+  const photoNeed = Math.ceil(((PT01_PHOTO_CM_H / 2.54) * 96) / kW) + PT01_PHOTO_MARGIN_PX;
+  const photoRowsH = Math.max(3 * 26, photoNeed - 2 * 26);
+  const fixed = pt01FixedHeights_(photoRowsH);
+  const ideal = Math.floor((W * (PT01_PRINT_H / PT01_PRINT_W) - fixed) / need);
+  const rowH = Math.max(PT01_ROW_MIN, Math.min(PT01_ROW_MAX, ideal));
+  PT01_FIXED_ROWS.forEach((r) => sheet.setRowHeights(r[0] >= 35 ? r[0] + off : r[0], r[1], r[2]));
+  sheet.setRowHeights(PT01_PHOTO_FIRST_ROW + off, PT01_PHOTO_ROWS, Math.round((photoRowsH / PT01_PHOTO_ROWS) * 100) / 100);
   sheet.setRowHeights(first, need, rowH);
-  const totalH = PT01_FIXED_ROWS_H + need * rowH;
+  const totalH = fixed + need * rowH;
   const k = Math.min(PT01_PRINT_W / W, PT01_PRINT_H / totalH); // อัตราย่อตอนพิมพ์
   try {
     const img = sheet.getImages()[0];
