@@ -9627,6 +9627,37 @@ function pt01UniformFontSize_(texts, colPx, baseSize) {
  *   H36:I44 กลุ่มสาระ 9 กลุ่ม · แถว 45 ตลอดช่วงชั้น · A47 วันที่ออก · B51 นายทะเบียน · E51 ผู้อำนวยการ
  * opts = { docNoText, issueDateText, registrarName, directorName, nameColPx, baseFontSize, colWidths, sheetWidthPx }
  */
+// ชื่อวิชายาวเกินความกว้างช่อง -> ตัดแล้วต่อ "ฯ" (ตัดที่ช่องว่างในชื่อถ้ามีในช่วงท้าย ไม่งั้นตัดตามความกว้าง)
+// text = "รหัส<NBSP>ชื่อ" · px = ความกว้างคอลัมน์ · size = ขนาดอักษรของช่องในแม่แบบ
+function pt01AbbrevName_(text, px, size) {
+  const marks = /[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/;
+  const limit = Math.floor((px - 8) / (0.47 * size)); // จำนวนตัวอักษรฐาน (ไม่นับสระบน/ล่าง/วรรณยุกต์) ที่พอดีช่อง
+  const chars = Array.from(String(text));
+  const count = (arr) => arr.filter((c) => !marks.test(c)).length;
+  if (count(chars) <= limit) return text;
+  let out = [];
+  let n = 0;
+  for (let i = 0; i < chars.length; i++) {
+    if (!marks.test(chars[i])) {
+      if (n >= limit - 1) break; // เหลือที่ให้ "ฯ" 1 ตัว
+      n++;
+    }
+    out.push(chars[i]);
+  }
+  // ตัดที่รอยต่อคำ: ช่องว่างล่าสุด หรือหน้าคำเชื่อมที่พบบ่อย (และ/เพื่อ/เตรียม/ด้วย/ของ) ถ้าอยู่ในช่วง 45% หลังของข้อความ
+  let str = out.join("");
+  let cut = str.lastIndexOf(" ");
+  ["และ", "เพื่อ", "เตรียม", "ด้วย", "ของ"].forEach((w) => {
+    const k = str.lastIndexOf(w);
+    if (k > cut) cut = k;
+  });
+  if (cut > str.length * 0.45) str = str.slice(0, cut);
+  out = Array.from(str);
+  // ไม่ให้ลงท้ายด้วยสระนำ (เ แ โ ใ ไ) ที่ไม่มีพยัญชนะตาม
+  while (out.length && /[\u0E40-\u0E44]/.test(out[out.length - 1])) out.pop();
+  return out.join("").replace(/\s+$/, "") + "ฯ";
+}
+
 function fillPt01Sheet_(sheet, d, opts) {
   // แม่แบบจัดหน้าเสร็จเอง (ความสูงแถว ขนาด/สไตล์ตัวอักษร ความกว้าง ครุฑ ที่ติดรูป) — โค้ดนี้ "ใส่ข้อมูลลงช่องเท่านั้น" ไม่ปรับรูปแบบ
   // หาตำแหน่งจากข้อความหลัก (anchor) ในแม่แบบ จึงเพิ่ม/ลดจำนวนแถวรายวิชาในแม่แบบได้โดยไม่ต้องแก้โค้ด:
@@ -9678,6 +9709,8 @@ function fillPt01Sheet_(sheet, d, opts) {
 
   // รายวิชา (ช่องที่เกินจำนวนวิชาของคอลัมน์นั้นเว้นว่าง)
   const rows = Math.max(cap, need);
+  const nameSize = sheet.getRange(FIRST, 1).getFontSize() || 14; // ขนาดอักษรช่องชื่อวิชาในแม่แบบ
+  const colPx = [sheet.getColumnWidth(1), 0, 0, sheet.getColumnWidth(4), 0, 0, sheet.getColumnWidth(7)];
   const values = [];
   const weights = [];
   for (let i = 0; i < rows; i++) {
@@ -9693,7 +9726,7 @@ function fillPt01Sheet_(sheet, d, opts) {
         wRow.push("bold", "normal", "normal");
       } else {
         // เว้นวรรคแบบไม่ตัดบรรทัด (NBSP) ระหว่างรหัสกับชื่อ -> ชื่อยาวตัดที่ท้ายบรรทัด ไม่ดันชื่อลงบรรทัดใหม่ทั้งก้อน
-        vRow.push(r.subjectId + "\u00A0" + r.subjectName, r.hours, r.grade === "" ? "" : r.gradeNum !== null ? r.gradeNum : r.grade);
+        vRow.push(pt01AbbrevName_(r.subjectId + "\u00A0" + r.subjectName, colPx[vRow.length], nameSize), r.hours, r.grade === "" ? "" : r.gradeNum !== null ? r.gradeNum : r.grade);
         wRow.push("normal", "normal", "normal");
       }
     });
