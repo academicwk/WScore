@@ -12,8 +12,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // นายทะเบียน/ผู้ช่วยนายทะเบียน: หน้าแรกเป็นคนละแบบ เน้นกำกับติดตามความคืบหน้าการบันทึกคะแนนของครูประจำวิชาทุกคน (อ่านอย่างเดียว)
   // แทนที่การ์ด/เมนูลัดแบบเดิมทั้งหมด จึงไม่เรียก fetchDashboardData/renderDashboard ทั่วไป — 5 ต.ค. 2569
-  if (currentRole === "REGISTRAR" || currentRole === "ASSISTANT_REGISTRAR") {
+  if (currentRole === "REGISTRAR") {
     initRegistrarProgressDashboard();
+    return;
+  }
+
+  // ผู้ช่วยนายทะเบียน: ใช้ได้เฉพาะเมนู "เอกสารทางการศึกษา" จึงไม่แสดงหน้ากำกับติดตามคะแนน แสดงทางลัดไปเมนูที่ใช้ได้แทน — 20 ธ.ค. 2569
+  if (currentRole === "ASSISTANT_REGISTRAR") {
+    renderAssistantRegistrarHome(userData);
     return;
   }
 
@@ -555,4 +561,31 @@ async function showTeacherProgressDetail(subjectId, classId) {
     confirmButtonText: "ปิด",
     confirmButtonColor: "#40BD68",
   });
+}
+
+
+/* ===========================================================================================
+ * หน้าแรกผู้ช่วยนายทะเบียน : แสดงทางลัดไปเมนูในกลุ่ม "เอกสารทางการศึกษา" (ดึงจาก MENU_CONFIG ไม่ต้องเรียก API) — 20 ธ.ค. 2569
+ * ===========================================================================================*/
+function renderAssistantRegistrarHome(userData) {
+  const container = document.getElementById("dashboard-content");
+  const esc = (t) => String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const items = MENU_CONFIG.filter((m) => m.roles.includes("ASSISTANT_REGISTRAR"));
+  const cards = items
+    .map(
+      (m) => `
+      <a href="${esc(m.href)}" class="flex items-center gap-3 bg-white rounded-xl shadow-sm border border-gray-100 p-4 hover:shadow-md hover:border-wprimary/40 transition">
+        <span class="w-11 h-11 rounded-lg bg-wprimary-light text-wprimary flex items-center justify-center shrink-0">
+          <i class="fa-solid ${esc(m.icon)} text-lg"></i>
+        </span>
+        <span class="text-sm font-semibold text-gray-700">${esc(m.label)}</span>
+      </a>`
+    )
+    .join("");
+  container.innerHTML = `
+    <div class="max-w-3xl">
+      <h1 class="text-lg font-bold text-wsecondary mb-1">สวัสดี ${esc(userData.fullName || userData.username)}</h1>
+      <p class="text-sm text-gray-500 mb-4">บทบาทผู้ช่วยนายทะเบียนใช้งานได้เฉพาะเมนู เอกสารทางการศึกษา</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">${cards}</div>
+    </div>`;
 }

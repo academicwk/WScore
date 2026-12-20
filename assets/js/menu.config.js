@@ -67,19 +67,19 @@ const MENU_CONFIG = [
     href: "pt12-report.html",
     homeroomLevels: ["KINDERGARTEN", "MIXED"],
   },
-  // ===== นายทะเบียน/ผู้ช่วยนายทะเบียน: จัดกลุ่มเมนูด้วย field "group" (27 ก.ย. 2569) =====
+  // ===== นายทะเบียน (+ ผู้ช่วยนายทะเบียนเฉพาะกลุ่ม "เอกสารทางการศึกษา"): จัดกลุ่มเมนูด้วย field "group" (27 ก.ย. 2569) =====
   // เมนูที่ไม่มี field "group" จะแสดงแบบเดิม (ไม่จัดกลุ่ม) — ใช้กับ role อื่นที่มีเมนูน้อยอยู่แล้วด้านล่าง
 
   // กลุ่ม "การตั้งค่า"
   {
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "การตั้งค่า",
     icon: "fa-calendar-days",
     label: "ตั้งค่าปีการศึกษา",
     href: "settings-academic-year.html",
   },
   {
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "การตั้งค่า",
     icon: "fa-clock",
     label: "ตั้งเวลาบันทึกคะแนน",
@@ -88,35 +88,35 @@ const MENU_CONFIG = [
 
   // กลุ่ม "จัดการข้อมูล"
   {
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "จัดการข้อมูล",
     icon: "fa-chalkboard",
     label: "จัดการห้องเรียน",
     href: "classes-manage.html",
   },
   {
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "จัดการข้อมูล",
     icon: "fa-people-group",
     label: "จัดนักเรียนเข้าห้องเรียน",
     href: "enrollments-manage.html",
   },
   {
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "จัดการข้อมูล",
     icon: "fa-user-graduate",
     label: "จัดการข้อมูลนักเรียน",
     href: "students-manage.html",
   },
   {
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "จัดการข้อมูล",
     icon: "fa-book",
     label: "จัดการหลักสูตร/รายวิชา",
     href: "subjects-manage.html",
   },
   {
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "จัดการข้อมูล",
     icon: "fa-chalkboard-user",
     label: "จัดการมอบหมายการสอน",
@@ -125,7 +125,7 @@ const MENU_CONFIG = [
 
   // กลุ่ม "บันทึกผลการประเมิน"
   {
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "บันทึกผลการประเมิน",
     icon: "fa-medal",
     label: "กิจกรรมพัฒนาผู้เรียน",
@@ -133,7 +133,7 @@ const MENU_CONFIG = [
   },
   {
     // ยังไม่ได้สร้างหน้านี้ (จะทำในอนาคต) — 27 ก.ย. 2569
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "บันทึกผลการประเมิน",
     icon: "fa-pen-nib",
     label: "การอ่าน คิดวิเคราะห์และเขียน",
@@ -141,7 +141,7 @@ const MENU_CONFIG = [
   },
   {
     // ยังไม่ได้สร้างหน้านี้ (จะทำในอนาคต) — 27 ก.ย. 2569
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "บันทึกผลการประเมิน",
     icon: "fa-star",
     label: "คุณลักษณะอันพึงประสงค์",
@@ -149,7 +149,7 @@ const MENU_CONFIG = [
   },
   {
     // ผลการเรียนย้อนหลัง (19 ธ.ค. 2569)
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "บันทึกผลการประเมิน",
     icon: "fa-clock-rotate-left",
     label: "ผลการเรียนย้อนหลัง",
@@ -157,14 +157,14 @@ const MENU_CONFIG = [
   },
   {
     // ผลการเรียนย้อนหลังรายคน (นักเรียนย้ายมา) (19 ธ.ค. 2569)
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "บันทึกผลการประเมิน",
     icon: "fa-user-clock",
     label: "ผลการเรียนย้อนหลัง (รายคน)",
     href: "historical-student-manage.html",
   },
 
-  // กลุ่ม "เอกสารทางการศึกษา"
+  // กลุ่ม "เอกสารทางการศึกษา" (ผู้ช่วยนายทะเบียนเห็นเฉพาะกลุ่มนี้ — 20 ธ.ค. 2569)
   {
     // ใบรับรองผลการเรียน (20 ธ.ค. 2569)
     roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
@@ -200,7 +200,7 @@ const MENU_CONFIG = [
   // กลุ่ม "ตรวจสอบข้อมูล"
   {
     // ยังไม่ได้สร้างหน้านี้ (จะทำในอนาคต) — 27 ก.ย. 2569
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "ตรวจสอบข้อมูล",
     icon: "fa-magnifying-glass",
     label: "ตรวจสอบผลการเรียน",
@@ -208,7 +208,7 @@ const MENU_CONFIG = [
   },
   {
     // ยังไม่ได้สร้างหน้านี้ (จะทำในอนาคต) — เดิมรวมกับ "ตรวจสอบ" อยู่ในเมนูเดียว แยกออกมาตามที่ผู้ใช้ต้องการ (27 ก.ย. 2569)
-    roles: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+    roles: ["REGISTRAR"],
     group: "ตรวจสอบข้อมูล",
     icon: "fa-clipboard-check",
     label: "อนุมัติผลการเรียน",

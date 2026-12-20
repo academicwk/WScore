@@ -19,6 +19,18 @@
     (roles[0] && roles[0].roleType) ||
     "";
 
+  // ผู้ช่วยนายทะเบียนเข้าได้เฉพาะหน้าแรกและหน้าในเมนูที่ตนเห็น (กันพิมพ์ URL เข้าหน้าอื่น หลังบ้านก็ปฏิเสธสิทธิ์ซ้ำอีกชั้น) — 20 ธ.ค. 2569
+  if (currentRole === "ASSISTANT_REGISTRAR") {
+    const page = window.location.pathname.split("/").pop() || "dashboard.html";
+    const allowedPages = ["dashboard.html"].concat(
+      MENU_CONFIG.filter((m) => m.roles.includes("ASSISTANT_REGISTRAR")).map((m) => m.href)
+    );
+    if (allowedPages.indexOf(page) === -1) {
+      window.location.replace("dashboard.html");
+      return;
+    }
+  }
+
   let gradingCountdownTimer = null;
 
   document.addEventListener("DOMContentLoaded", function () {
