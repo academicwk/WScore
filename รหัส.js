@@ -9602,9 +9602,18 @@ function pt01SetLabeled_(range, label, value) {
 // ความกว้างตัวอักษรเฉลี่ย ~0.47 px ต่อ pt (วัดจาก PDF ฟอนต์ Sarabun ของ Google ชีต, ไม่นับสระบน/ล่าง/วรรณยุกต์)
 // ขนาดอักษรที่พอดีความกว้างของข้อความเดียว (ไม่นับสระบน/ล่าง) ต่ำสุด minSize
 function pt01FitSize_(text, colPx, maxSize, minSize) {
-  const n = String(text || "").replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, "").length;
-  if (!n) return maxSize;
-  const fit = Math.floor(((colPx - 8) / (n * 0.47)) * 2) / 2;
+  // ความกว้างโดยประมาณต่อ 1pt: ไทย (ไม่นับสระบน/ล่าง/วรรณยุกต์) 0.47, ตัวใหญ่/ตัวเลข ละติน 0.6/0.55, ตัวเล็กละติน 0.5, เว้นวรรค 0.25
+  let em = 0;
+  Array.from(String(text || "")).forEach((c) => {
+    if (/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/.test(c)) return;
+    if (/[A-Z]/.test(c)) em += 0.6;
+    else if (/[a-z]/.test(c)) em += 0.5;
+    else if (/[0-9]/.test(c)) em += 0.55;
+    else if (c === " " || c === "\u00A0") em += 0.25;
+    else em += 0.47;
+  });
+  if (!em) return maxSize;
+  const fit = Math.floor(((colPx - 8) / em) * 2) / 2;
   return Math.max(minSize, Math.min(maxSize, fit));
 }
 
@@ -9711,6 +9720,7 @@ function fillPt01Sheet_(sheet, d, opts) {
   const rows = Math.max(cap, need);
   const nameSize = sheet.getRange(FIRST, 1).getFontSize() || 14; // ขนาดอักษรช่องชื่อวิชาในแม่แบบ
   const colPx = [sheet.getColumnWidth(1), 0, 0, sheet.getColumnWidth(4), 0, 0, sheet.getColumnWidth(7)];
+  const nameCells = [];
   const values = [];
   const weights = [];
   for (let i = 0; i < rows; i++) {
@@ -9726,7 +9736,9 @@ function fillPt01Sheet_(sheet, d, opts) {
         wRow.push("bold", "normal", "normal");
       } else {
         // เว้นวรรคแบบไม่ตัดบรรทัด (NBSP) ระหว่างรหัสกับชื่อ -> ชื่อยาวตัดที่ท้ายบรรทัด ไม่ดันชื่อลงบรรทัดใหม่ทั้งก้อน
-        vRow.push(pt01AbbrevName_(r.subjectId + "\u00A0" + r.subjectName, colPx[vRow.length], nameSize), r.hours, r.grade === "" ? "" : r.gradeNum !== null ? r.gradeNum : r.grade);
+        const nm = r.subjectId + "\u00A0" + r.subjectName;
+        nameCells.push({ row: FIRST + i, col: vRow.length + 1, text: nm });
+        vRow.push(nm, r.hours, r.grade === "" ? "" : r.gradeNum !== null ? r.gradeNum : r.grade);
         wRow.push("normal", "normal", "normal");
       }
     });
@@ -9734,6 +9746,11 @@ function fillPt01Sheet_(sheet, d, opts) {
     weights.push(wRow);
   }
   sheet.getRange(FIRST, 1, rows, 9).setValues(values).setFontWeights(weights);
+  // ชื่อวิชา (ไทย/อังกฤษ) ยาวเกินช่อง -> ย่อขนาดอักษรเฉพาะเซลล์นั้นทีละ 0.5pt จนพอดี (ต่ำสุด 6pt) ไม่ตัดข้อความ
+  nameCells.forEach((c) => {
+    const f = pt01FitSize_(c.text, colPx[c.col - 1], nameSize, 6);
+    if (f < nameSize) sheet.getRange(c.row, c.col).setFontSize(f);
+  });
 
   // ใต้ตาราง (ตำแหน่งเลื่อนตามแถวที่แทรก)
   const g0 = grpRow + off; // แถวหัวกลุ่มสาระ
