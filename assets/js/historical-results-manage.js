@@ -333,7 +333,7 @@ function updateStatus() {
     }
   });
 
-  // แถบสีแดงทั้งแถว: นักเรียนที่ยังไม่มีผลรายวิชาในปีนี้ (ช่องว่างอย่างน้อย 1 วิชา) — ใช้ตรวจว่าใครยังมีคะแนนไม่ครบ (นับทุกแถว รวมแถวที่ไม่ได้ติ๊กบันทึก)
+  // แถบสีแดงทั้งแถว: เฉพาะนักเรียนที่ไม่มีวิชาใดมีคะแนนเลย (ไม่นับกิจกรรมที่ใส่ "ผ" รอไว้) — แถวที่กรอกบางวิชาแล้วไม่แดง (ช่องว่างขึ้นสีเหลืองอำพันแทน) (นับทุกแถว รวมแถวที่ไม่ได้ติ๊กบันทึก)
   const blankByRow = {};
   document.querySelectorAll(".grade-cell").forEach((cell) => {
     if (String(cell.value).trim() === "") blankByRow[cell.dataset.row] = (blankByRow[cell.dataset.row] || 0) + 1;
@@ -342,7 +342,7 @@ function updateStatus() {
   let incompleteRows = 0;
   document.querySelectorAll("#gridBody tr").forEach((tr) => {
     const miss = blankByRow[tr.dataset.row] || 0;
-    const isMissing = miss > 0;
+    const isMissing = (startedByRow[tr.dataset.row] || 0) === 0;
     if (isMissing) incompleteRows++;
     tr.classList.toggle("bg-red-50", isMissing);
     const cells = tr.querySelectorAll("td");
@@ -358,7 +358,7 @@ function updateStatus() {
     const note = tr.querySelector(".missing-note");
     if (note) {
       note.classList.toggle("hidden", !isMissing);
-      note.textContent = miss === subjectTotal ? "ยังไม่มีผลรายวิชาในปีนี้" : "ยังไม่มีผล " + miss + " วิชา";
+      note.textContent = "ไม่มีวิชาใดมีคะแนนเลย";
     }
   });
 
@@ -373,7 +373,7 @@ function updateStatus() {
     <span><i class="fa-solid fa-book text-wprimary mr-1"></i>${histData.subjects.length} วิชา (ปี ${escapeHtml(yearLabel())} ชั้น ${escapeHtml(histData.gradeLevel)})</span>
     <span><i class="fa-solid fa-circle-check text-wprimary mr-1"></i>กรอกครบทุกวิชา ${completeRows} คน</span>
     ${partialRows ? `<span class="text-amber-700"><span class="inline-block w-3 h-3 align-middle rounded-sm bg-amber-100 border border-amber-400 mr-1"></span>มีช่องเว้นว่าง ${partialRows} คน (ไม่ได้เรียน หรือยังไม่กรอก?)</span>` : ""}
-    ${incompleteRows ? `<span class="text-red-600 font-medium"><span class="inline-block w-3 h-3 align-middle rounded-sm bg-red-100 border border-red-500 mr-1"></span>ยังมีคะแนนไม่ครบ ${incompleteRows} คน (แถบสีแดง)</span>` : ""}
+    ${incompleteRows ? `<span class="text-red-600 font-medium"><span class="inline-block w-3 h-3 align-middle rounded-sm bg-red-100 border border-red-500 mr-1"></span>ไม่มีวิชาใดมีคะแนนเลย ${incompleteRows} คน (แถบสีแดง)</span>` : ""}
     ${bad ? `<span class="text-red-600 font-medium"><i class="fa-solid fa-triangle-exclamation mr-1"></i>ค่าไม่ถูกต้อง ${bad} ช่อง</span>` : ""}
     ${histDirty ? '<span class="text-amber-600"><i class="fa-solid fa-pen mr-1"></i>ยังไม่ได้บันทึก</span>' : ""}`;
   document.getElementById("saveBtn").disabled = bad > 0 || checkedCount === 0;
