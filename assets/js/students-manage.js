@@ -5,6 +5,7 @@
 let allStudents = [];
 let currentFilteredStudents = [];
 let currentPage = 1;
+let statusFilter = ""; // "" = ทั้งหมด
 const PAGE_SIZE = 50;
 
 document.addEventListener("DOMContentLoaded", function () {
@@ -54,7 +55,8 @@ async function loadStudents() {
     }
 
     allStudents = result.data;
-    renderStudentTable(allStudents);
+    renderStatusCards();
+    applyFilters();
     renderLatestStudent(allStudents);
     renderMissingData(allStudents);
   } catch (err) {
@@ -205,6 +207,8 @@ function goToPage(page) {
 function statusBadgeClass(status) {
   if (status === "กำลังศึกษา") return "bg-wprimary-light text-wprimary";
   if (status === "จบการศึกษา") return "bg-blue-50 text-blue-600";
+  if (status === "ย้าย") return "bg-amber-50 text-amber-700";
+  if (status === "พ้นสภาพ") return "bg-red-50 text-red-600";
   return "bg-gray-100 text-gray-500";
 }
 
@@ -216,15 +220,60 @@ function formatDate(value) {
 }
 
 function handleSearch() {
-  const keyword = this.value.trim().toLowerCase();
   currentPage = 1;
+  applyFilters();
+}
+
+// กรองตามช่องค้นหา + สถานะที่เลือกจาก card
+function applyFilters() {
+  const keyword = document.getElementById("searchInput").value.trim().toLowerCase();
   const filtered = allStudents.filter(
     (s) =>
-      String(s.StudentID).toLowerCase().includes(keyword) ||
-      String(s.FirstName || "").toLowerCase().includes(keyword) ||
-      String(s.LastName || "").toLowerCase().includes(keyword)
+      (!statusFilter || s.Status === statusFilter) &&
+      (!keyword ||
+        String(s.StudentID).toLowerCase().includes(keyword) ||
+        String(s.FirstName || "").toLowerCase().includes(keyword) ||
+        String(s.LastName || "").toLowerCase().includes(keyword))
   );
   renderStudentTable(filtered);
+}
+
+// card จำนวนนักเรียนแยกตามสถานะ กดเพื่อกรองตารางทันที (กดซ้ำ = ยกเลิกตัวกรอง)
+const STATUS_CARDS = [
+  { value: "", label: "นักเรียนในฐานข้อมูล", icon: "fa-database", color: "slate" },
+  { value: "กำลังศึกษา", label: "กำลังศึกษา", icon: "fa-user-graduate", color: "green" },
+  { value: "ย้าย", label: "ย้าย", icon: "fa-right-left", color: "amber" },
+  { value: "พ้นสภาพ", label: "พ้นสภาพ", icon: "fa-user-xmark", color: "red" },
+  { value: "จบการศึกษา", label: "จบการศึกษา", icon: "fa-award", color: "blue" },
+];
+const STATUS_CARD_STYLE = {
+  slate: { base: "bg-slate-50 border-slate-300 text-slate-700", ring: "ring-slate-500" },
+  green: { base: "bg-green-50 border-green-300 text-green-700", ring: "ring-green-500" },
+  amber: { base: "bg-amber-50 border-amber-300 text-amber-700", ring: "ring-amber-500" },
+  red: { base: "bg-red-50 border-red-300 text-red-700", ring: "ring-red-500" },
+  blue: { base: "bg-blue-50 border-blue-300 text-blue-700", ring: "ring-blue-500" },
+};
+
+function renderStatusCards() {
+  const box = document.getElementById("statusCards");
+  if (!box) return;
+  box.innerHTML = STATUS_CARDS.map((c) => {
+    const n = c.value ? allStudents.filter((s) => s.Status === c.value).length : allStudents.length;
+    const st = STATUS_CARD_STYLE[c.color];
+    const active = statusFilter === c.value;
+    return `<button type="button" onclick="setStatusFilter('${c.value}')"
+      class="text-left border rounded-xl px-4 py-3 transition hover:shadow ${st.base} ${active ? "ring-2 " + st.ring + " shadow" : ""}">
+      <div class="flex items-center justify-between text-xs font-medium"><span>${c.label}</span><i class="fa-solid ${c.icon}"></i></div>
+      <div class="text-2xl font-bold mt-1">${n.toLocaleString("th-TH")} <span class="text-xs font-normal">คน</span></div>
+    </button>`;
+  }).join("");
+}
+
+function setStatusFilter(value) {
+  statusFilter = statusFilter === value ? "" : value;
+  currentPage = 1;
+  renderStatusCards();
+  applyFilters();
 }
 
 function openStudentModal(mode, data) {
