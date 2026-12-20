@@ -74,6 +74,7 @@ const ACTION_ROLES = {
   deleteClass: ["REGISTRAR"],
   getEnrollmentsByClass: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   getEnrollmentsPageData: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  getEnrollmentStats: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   getAvailableStudents: ["REGISTRAR"],
   addEnrollment: ["REGISTRAR"],
   addEnrollmentsBulk: ["REGISTRAR"],
@@ -404,6 +405,9 @@ function doPost(e) {
         break;
       case "getEnrollmentsPageData":
         result = handleGetEnrollmentsPageData();
+        break;
+      case "getEnrollmentStats":
+        result = handleGetEnrollmentStats();
         break;
       case "getAvailableStudents":
         result = handleGetAvailableStudents(body.academicYearId);
@@ -6631,6 +6635,42 @@ function handleGetEnrollmentsPageData() {
   return { status: "success", data: { academicYears, classes } };
 }
 
+
+/**
+ * สถิติจำนวนนักเรียนที่จัดเข้าห้องแล้ว ของปีการศึกษาปัจจุบัน แยกรายห้อง (รวม/ชาย/หญิง) — 20 ธ.ค. 2569
+ * นับเฉพาะนักเรียนที่ "กำลังศึกษา" ตามกติกาเดียวกับการ์ดสรุป/จำนวนนักเรียนในห้องของระบบ (อ่านอย่างเดียว)
+ * หน้าเว็บนำไปรวมเป็นระดับ (ปฐมวัย/ประถมศึกษา) และสายชั้นเอง
+ */
+function handleGetEnrollmentStats() {
+  const years = getSheetData("AcademicYears");
+  const current = years.find((y) => y.IsCurrent === true || String(y.IsCurrent).toUpperCase() === "TRUE");
+  if (!current) return { status: "error", message: "ยังไม่ได้ตั้งปีการศึกษาปัจจุบัน" };
+  const yearId = String(current.AcademicYearID);
+
+  const studentById = {};
+  getSheetData("Students").forEach((s) => (studentById[String(s.StudentID)] = s));
+
+  const byClass = {};
+  const classes = getSheetData("Classes")
+    .filter((c) => String(c.AcademicYearID) === yearId)
+    .map((c) => {
+      const row = { classId: String(c.ClassID), gradeLevel: c.GradeLevel, roomNumber: c.RoomNumber, total: 0, male: 0, female: 0 };
+      byClass[row.classId] = row;
+      return row;
+    });
+
+  getSheetData("StudentEnrollments").forEach((e) => {
+    if (String(e.AcademicYearID) !== yearId) return;
+    const row = byClass[String(e.ClassID)];
+    const st = studentById[String(e.StudentID)];
+    if (!row || !isActiveStudentRow(st)) return;
+    row.total++;
+    if (st.Gender === "ชาย") row.male++;
+    else if (st.Gender === "หญิง") row.female++;
+  });
+
+  return { status: "success", data: { year: current.Year, classes: classes } };
+}
 
 function handleGetAvailableStudents(academicYearId) {
   const enrollments = getSheetData("StudentEnrollments").filter(

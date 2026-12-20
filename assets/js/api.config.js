@@ -49,6 +49,7 @@ const FAST_ACTIONS = {
   getClassesPageData: "fastcheck",
   getEnrollmentsByClass: "fastcheck",
   getEnrollmentsPageData: "fastcheck",
+  getEnrollmentStats: "fastcheck",
   getAvailableStudents: "fastcheck",
   getTeachingAssignmentsPageData: "fastcheck",
   getGradeSetup: "fastcheck",

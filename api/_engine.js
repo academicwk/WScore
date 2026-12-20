@@ -266,6 +266,7 @@ const HANDLERS = {
   getClassesPageData: (g) => g.handleGetClassesPageData(),
   getEnrollmentsByClass: (g, body) => g.handleGetEnrollmentsByClass(body.classId),
   getEnrollmentsPageData: (g) => g.handleGetEnrollmentsPageData(),
+  getEnrollmentStats: (g) => g.handleGetEnrollmentStats(),
   getAvailableStudents: (g, body) => g.handleGetAvailableStudents(body.academicYearId),
   getTeachingAssignmentsPageData: (g) => g.handleGetTeachingAssignmentsPageData(),
   getGradeSetup: (g, body) => g.handleGetGradeSetup(body),

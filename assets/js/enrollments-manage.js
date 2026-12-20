@@ -8,6 +8,7 @@ let rawClassesData = [];
 let currentEnrollments = [];
 
 document.addEventListener("DOMContentLoaded", async function () {
+  loadStats();
   await loadPageData();
 
   document.getElementById("yearFilter").addEventListener("change", () => {
@@ -259,6 +260,7 @@ async function handleSubmitEnrollment(e) {
       clearApiCache("getClassesPageData");
       Swal.fire({ icon: "success", title: "บันทึกสำเร็จ", confirmButtonColor: "#268244", timer: 1200, showConfirmButton: false });
       loadEnrollments();
+      loadStats();
     } else {
       Swal.fire({ icon: "error", title: "ไม่สำเร็จ", text: result.message, confirmButtonColor: "#268244" });
     }
@@ -289,7 +291,86 @@ async function deleteEnrollment(enrollmentId) {
     clearApiCache("getClassesPageData");
     Swal.fire({ icon: "success", title: "นำออกสำเร็จ", confirmButtonColor: "#268244", timer: 1200, showConfirmButton: false });
     loadEnrollments();
+    loadStats();
   } else {
     Swal.fire({ icon: "error", title: "ไม่สำเร็จ", text: result.message, confirmButtonColor: "#268244" });
   }
+}
+
+
+// ===== Dashboard จำนวนนักเรียนปีการศึกษาปัจจุบัน (ระดับ > สายชั้น > ห้อง) =====
+const STATS_GRADE_ORDER = ["อนุบาล 1", "อนุบาล 2", "อนุบาล 3", "ป.1", "ป.2", "ป.3", "ป.4", "ป.5", "ป.6"];
+
+function statsLevelOf(gradeLevel) {
+  return String(gradeLevel).indexOf("อนุบาล") === 0 ? "ปฐมวัย" : "ประถมศึกษา";
+}
+
+function statsSum(rows) {
+  return rows.reduce((a, r) => ({ total: a.total + r.total, male: a.male + r.male, female: a.female + r.female }), { total: 0, male: 0, female: 0 });
+}
+
+async function loadStats() {
+  const body = document.getElementById("statsBody");
+  try {
+    const result = await callApi("getEnrollmentStats");
+    if (result.status !== "success") {
+      body.innerHTML = `<tr><td colspan="5" class="text-center text-red-500 py-4">${result.message}</td></tr>`;
+      return;
+    }
+    renderStats(result.data);
+  } catch (err) {
+    body.innerHTML = '<tr><td colspan="5" class="text-center text-red-500 py-4">เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ</td></tr>';
+  }
+}
+
+function renderStats(data) {
+  document.getElementById("statsYear").textContent = "ปี " + data.year;
+  const classes = data.classes.slice().sort((a, b) => {
+    const ga = STATS_GRADE_ORDER.indexOf(a.gradeLevel), gb = STATS_GRADE_ORDER.indexOf(b.gradeLevel);
+    return ga - gb || Number(a.roomNumber) - Number(b.roomNumber);
+  });
+  const all = statsSum(classes);
+  const levels = ["ปฐมวัย", "ประถมศึกษา"].map((name) => ({ name, rows: classes.filter((c) => statsLevelOf(c.gradeLevel) === name) }));
+
+  const tile = (label, v, cls) => `<div class="border rounded-xl px-4 py-3 ${cls}">
+      <div class="text-xs font-medium">${label}</div>
+      <div class="text-2xl font-bold mt-1">${v.total.toLocaleString("th-TH")} <span class="text-xs font-normal">คน</span></div>
+      <div class="text-xs mt-1">ชาย ${v.male.toLocaleString("th-TH")} · หญิง ${v.female.toLocaleString("th-TH")}</div>
+    </div>`;
+  document.getElementById("statsTiles").innerHTML =
+    tile("รวมทั้งโรงเรียน", all, "bg-slate-50 border-slate-300 text-slate-700") +
+    tile("ระดับปฐมวัย", statsSum(levels[0].rows), "bg-amber-50 border-amber-300 text-amber-700") +
+    tile("ระดับประถมศึกษา", statsSum(levels[1].rows), "bg-green-50 border-green-300 text-green-700") +
+    `<div class="border rounded-xl px-4 py-3 bg-blue-50 border-blue-300 text-blue-700">
+      <div class="text-xs font-medium">สัดส่วนเพศ</div>
+      <div class="text-sm mt-2"><span class="text-blue-700 font-bold">ชาย ${all.male}</span> · <span class="text-pink-600 font-bold">หญิง ${all.female}</span></div>
+      <div class="text-xs mt-1">${classes.length} ห้องเรียน</div>
+    </div>`;
+
+  const num = (v, cls = "") => `<td class="px-3 py-1.5 text-right ${cls}">${v}</td>`;
+  const row = (label, v, rooms, style, indent) => `<tr class="${style}">
+      <td class="px-3 py-1.5" style="padding-left:${indent}px">${label}</td>
+      <td class="px-3 py-1.5 text-center">${rooms === null ? "" : rooms}</td>
+      ${num(v.total, "font-semibold")}${num(v.male, "text-blue-600")}${num(v.female, "text-pink-600")}</tr>`;
+
+  let html = "";
+  levels.forEach((lv) => {
+    if (!lv.rows.length) return;
+    const color = lv.name === "ปฐมวัย" ? "bg-amber-50 text-amber-800" : "bg-green-50 text-green-800";
+    html += row("ระดับ" + lv.name, statsSum(lv.rows), lv.rows.length, color + " font-bold border-t border-gray-200", 12);
+    STATS_GRADE_ORDER.forEach((g) => {
+      const rows = lv.rows.filter((c) => c.gradeLevel === g);
+      if (!rows.length) return;
+      html += row(g, statsSum(rows), rows.length, "bg-gray-50 font-medium border-t border-gray-100", 28);
+      rows.forEach((c) => {
+        html += row("ห้อง " + escHtmlStats(c.gradeLevel + "/" + c.roomNumber), c, null, "border-t border-gray-100 text-gray-600", 48);
+      });
+    });
+  });
+  html += row("รวมทั้งหมด", all, classes.length, "bg-slate-100 font-bold border-t-2 border-gray-300", 12);
+  document.getElementById("statsBody").innerHTML = classes.length ? html : '<tr><td colspan="5" class="text-center text-gray-400 py-4">ยังไม่มีห้องเรียนในปีนี้</td></tr>';
+}
+
+function escHtmlStats(t) {
+  return String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }

@@ -42,6 +42,31 @@
         </div>
       </div>
 
+      <details id="statsBox" open class="bg-white rounded-xl shadow mb-4">
+        <summary class="px-4 py-3 cursor-pointer text-sm font-semibold text-wsecondary select-none">
+          <i class="fa-solid fa-chart-column text-wprimary mr-2"></i>จำนวนนักเรียนปีการศึกษาปัจจุบัน
+          <span id="statsYear" class="text-gray-400 font-normal"></span>
+          <span class="text-xs font-normal text-gray-400 ml-1">(เฉพาะที่จัดเข้าห้องแล้วและสถานะกำลังศึกษา)</span>
+        </summary>
+        <div class="px-4 pb-4">
+          <div id="statsTiles" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3"></div>
+          <div class="overflow-x-auto border border-gray-100 rounded-lg">
+            <table class="w-full text-sm">
+              <thead class="bg-gray-50 text-gray-500 text-xs">
+                <tr>
+                  <th class="px-3 py-2 text-left">ระดับ / สายชั้น / ห้อง</th>
+                  <th class="px-3 py-2 text-center w-24">จำนวนห้อง</th>
+                  <th class="px-3 py-2 text-right w-24">รวม</th>
+                  <th class="px-3 py-2 text-right w-24 text-blue-600">ชาย</th>
+                  <th class="px-3 py-2 text-right w-24 text-pink-600">หญิง</th>
+                </tr>
+              </thead>
+              <tbody id="statsBody"><tr><td colspan="5" class="text-center text-gray-400 py-4">กำลังโหลด...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+
       <div class="bg-white rounded-xl shadow overflow-hidden">
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
