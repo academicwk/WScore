@@ -591,31 +591,41 @@ function renderDashboard(role, data, hrSummaryPromise) {
 /* =========================================================================================
  * หน้าหลักครูประจำวิชา (23 ธ.ค. 2569) : การ์ดสถานะ 4 ใบ + รายการวิชา/ห้อง เรียงงานค้างก่อน
  * ข้อมูลมาจาก getDashboardData ครั้งเดียว การกรอง/สลับภาค/กางรายหน่วย ทำในเบราว์เซอร์
- * รอกำหนดช่องเก็บคะแนน = ไม่มีช่องให้กรอก / กำลังบันทึก = ยังมีช่องว่าง / บันทึกครบแล้ว = ครบยังไม่กดส่ง / ส่งคะแนนแล้ว
+ * การ์ด: กำหนดช่องเก็บคะแนน / กำลังบันทึก / บันทึกครบแล้ว / ส่งคะแนนแล้ว ; ป้ายสถานะในตารางใช้ชุดเดียวกับหน้านายทะเบียน
  * ===========================================================================================*/
 const ST_STATE = { data: null, semester: 1, filter: null, open: null };
 
 const ST_STATUS = {
-  none: { label: "รอกำหนดช่องเก็บคะแนน", unit: "รายวิชา", head: "bg-red-700", pill: "bg-red-100 text-red-800", bar: "bg-red-600", order: 0 },
-  doing: { label: "กำลังบันทึก", unit: "ช่อง", head: "bg-amber-800", pill: "bg-amber-100 text-amber-800", bar: "bg-amber-600", order: 1 },
-  ready: { label: "บันทึกครบแล้ว", unit: "ห้อง", head: "bg-blue-700", pill: "bg-blue-100 text-blue-800", bar: "bg-blue-600", order: 2 },
-  done: { label: "ส่งคะแนนแล้ว", unit: "ห้อง", head: "bg-green-800", pill: "bg-green-100 text-green-800", bar: "bg-wprimary", order: 3 },
+  setup: { label: "กำหนดช่องเก็บคะแนน", unit: "รายวิชา", head: "bg-red-700", bar: "bg-red-600" },
+  doing: { label: "กำลังบันทึก", unit: "ช่อง", head: "bg-amber-800", bar: "bg-amber-600" },
+  ready: { label: "บันทึกครบแล้ว", unit: "ห้อง", head: "bg-blue-700", bar: "bg-blue-600" },
+  done: { label: "ส่งคะแนนแล้ว", unit: "ห้อง", head: "bg-green-800", bar: "bg-wprimary" },
 };
 
-// ตัวเลขบนการ์ด: "กำลังบันทึก" = ช่องคะแนนรายคนที่ยังว่างรวมกัน / "รอกำหนดช่อง" = จำนวนรายวิชา (ไม่ซ้ำ)
+// แถวที่ตรงกับการ์ดแต่ละใบ (ใช้ตอนกดการ์ดเพื่อกรองตาราง)
+function stMatch(r, card) {
+  if (card === "setup") return r.setup;
+  if (card === "done") return r.submitted;
+  return !r.submitted && r.score === (card === "doing" ? "in_progress" : "complete");
+}
+
+// ตัวเลขบนการ์ด: "กำหนดช่อง" = รายวิชาที่ตั้งช่องครบทุกหน่วยแล้ว / "กำลังบันทึก" = ช่องคะแนนที่ใส่คะแนนแล้วรวมกัน
 // "บันทึกครบแล้ว" และ "ส่งคะแนนแล้ว" = จำนวนห้อง นับ 1 ต่อ 1 วิชาต่อ 1 ห้อง
-// วิชาที่สอนหลายห้องและมีหลายสถานะ จะถูกนับในทุกการ์ดที่เกี่ยวข้อง
-function stCardCount(rows, status) {
-  const list = rows.filter((r) => r.status === status);
-  if (status === "doing") return list.reduce((a, r) => a + (r.required - r.filled), 0);
-  if (status !== "none") return list.length;
-  return new Set(list.map((r) => String(r.p.subjectId))).size;
+function stCardCount(rows, card) {
+  if (card === "doing") return rows.reduce((a, r) => a + r.filled, 0);
+  if (card !== "setup") return rows.filter((r) => stMatch(r, card)).length;
+  const bySubject = {};
+  rows.forEach((r) => {
+    const id = String(r.p.subjectId);
+    bySubject[id] = bySubject[id] !== false && r.setup;
+  });
+  return Object.values(bySubject).filter(Boolean).length;
 }
 
 // จำนวนเต็มของแต่ละการ์ด (หน่วยเดียวกับตัวเลขบนการ์ด): รายวิชาทั้งหมด / ช่องคะแนนที่ต้องบันทึกทั้งหมด / วิชา-ห้องทั้งหมด
-function stCardTotal(rows, status) {
-  if (status === "doing") return rows.reduce((a, r) => a + r.required, 0);
-  if (status !== "none") return rows.length;
+function stCardTotal(rows, card) {
+  if (card === "doing") return rows.reduce((a, r) => a + r.required, 0);
+  if (card !== "setup") return rows.length;
   return new Set(rows.map((r) => String(r.p.subjectId))).size;
 }
 
@@ -625,13 +635,22 @@ function stRow(p, semester) {
   const filled = parts.reduce((a, c) => a + (c.filled || 0), 0);
   const required = parts.reduce((a, c) => a + (c.required || 0), 0);
   const submitted = semester === 1 ? p.isSubmittedSem1 : p.isSubmittedSem2;
-  const status = submitted ? "done" : required === 0 ? "none" : filled >= required ? "ready" : "doing";
+  // ตั้งช่องครบ = มีหน่วยอย่างน้อย 1 หน่วย และทุกหน่วยมีช่องเก็บคะแนนแล้ว
+  const units = parts.filter((c) => c.componentType !== "ปลายภาค");
+  const setup = units.length > 0 && units.every((c) => c.required > 0);
+  // เกณฑ์สถานะเดียวกับหน้านายทะเบียน: ยังไม่เริ่ม / กำลังบันทึก / ครบแล้ว
+  const score = required === 0 || filled === 0 ? "not_started" : filled >= required ? "complete" : "in_progress";
+  // เรียงงานค้างก่อน: ยังตั้งช่องไม่ครบ > ยังไม่เริ่ม > กำลังบันทึก > ครบแล้ว > ส่งคะแนนแล้ว
+  const order = submitted ? 4 : !setup ? 0 : score === "not_started" ? 1 : score === "in_progress" ? 2 : 3;
   return {
     p,
     parts,
     filled,
     required,
-    status,
+    submitted,
+    setup,
+    score,
+    order,
     percent: required ? Math.floor((filled * 100) / required) : 0,
     key: p.subjectId + "|" + p.classId,
   };
@@ -653,7 +672,6 @@ function stPartHtml(c) {
 }
 
 function stRowHtml(row, index) {
-  const st = ST_STATUS[row.status];
   const open = ST_STATE.open === row.key;
   const missing = !row.required
     ? "ยังไม่มีช่องคะแนน"
@@ -677,11 +695,12 @@ function stRowHtml(row, index) {
             <span class="font-bold text-wsecondary">${row.required ? row.percent + "%" : "-"}</span>
           </div>
           <div class="h-2.5 bg-gray-200 rounded-full overflow-hidden">
-            <div class="h-2.5 ${st.bar}" style="width:${row.percent}%"></div>
+            <div class="h-2.5 ${registrarProgressBarColor(row.score)}" style="width:${row.percent}%"></div>
           </div>
         </div>
         <div style="flex:0 0 170px">
-          <span class="inline-block text-xs font-bold px-3 py-1 rounded-full whitespace-nowrap ${st.pill}">${st.label}</span>
+          <div>${registrarStatusBadgeHtml(row.score)}</div>
+          <div class="mt-1.5">${registrarSubmitBadgeHtml(row.submitted)}</div>
         </div>
         <div class="flex gap-2">
           <button type="button" data-st-toggle="${index}" aria-expanded="${open}" class="min-h-[44px] min-w-[104px] px-3 rounded-lg text-sm font-semibold border border-gray-300 bg-white text-gray-700 hover:bg-gray-50">${open ? "ซ่อน" : "ดูรายหน่วย"}</button>
@@ -702,10 +721,10 @@ function stRender(container) {
   const sem = ST_STATE.semester;
   const rows = data.progress.map((p) => stRow(p, sem));
   const shown = rows
-    .filter((r) => !ST_STATE.filter || r.status === ST_STATE.filter)
+    .filter((r) => !ST_STATE.filter || stMatch(r, ST_STATE.filter))
     .sort(
       (a, b) =>
-        ST_STATUS[a.status].order - ST_STATUS[b.status].order ||
+        a.order - b.order ||
         String(a.p.className).localeCompare(String(b.p.className), "th", { numeric: true }) ||
         String(a.p.subjectId).localeCompare(String(b.p.subjectId), "th", { numeric: true })
     );
