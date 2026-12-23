@@ -23,8 +23,13 @@ document.addEventListener("DOMContentLoaded", function () {
     return;
   }
 
+  // ครูประจำชั้น: เรียกสรุป GPA/ร้อยละห้องขนานกับข้อมูลหน้าหลัก (ไม่ต้องรอกัน) — 23 ธ.ค. 2569
+  const hrSummaryPromise =
+    currentRole === "HOMEROOM_TEACHER" ? callApi("getHomeroomSummaryPageData", { userId: userData.userId }) : null;
+  if (hrSummaryPromise) hrSummaryPromise.catch(() => {});
+
   fetchDashboardData(currentRole, userData.userId).then((data) => {
-    renderDashboard(currentRole, data);
+    renderDashboard(currentRole, data, hrSummaryPromise);
   });
 });
 
@@ -188,109 +193,300 @@ function subjectListSectionHtml(subjects) {
 }
 
 /* =========================================================================================
- * หน้าหลักครูประจำชั้น (แบบ D, 20 ธ.ค. 2569): ส่วนบนเป็น Dashboard การ์ดเท่ากันหัวสีทึบ ส่วนล่างเป็นตารางรายวิชาเรียงตามลำดับจาก backend
- * ขั้นที่ 1 ใช้ข้อมูลเดิมจาก getDashboardData (data.cards / data.subjects) ไม่มีการเรียก API เพิ่ม
- * ขั้นที่ 2 (ยังไม่ทำ): การ์ดสัดส่วนเพศ/สถานะนักเรียน, ร้อยละคะแนนห้อง, GPA ห้อง ต้องเพิ่มข้อมูลจาก backend
+ * หน้าหลักครูประจำชั้น (23 ธ.ค. 2569) แบ่ง 2 ฝั่ง
+ *   ซ้าย = นักเรียนในห้อง (การ์ดสรุปสถานะ/เพศ + รายชื่อ)   ขวา = รายวิชา (GPA, ร้อยละ, สัดส่วนการส่งผล + ตารางรายวิชา)
+ * ข้อมูลหลักมาจาก getDashboardData (เร็ว) ส่วน GPA/ร้อยละห้องมาจาก getHomeroomSummaryPageData ที่เรียกขนานกัน
+ * (ถ้ายังโหลดไม่เสร็จแสดง "กำลังคำนวณ" เฉพาะการ์ดนั้น ไม่ให้ทั้งหน้ารอ)
+ * สถานะการส่งผลรายวิชา: ส่งแล้ว = ครูกดส่งผลการเรียนแล้ว / กำลังส่ง = ตั้งช่องเก็บคะแนนแล้วแต่ยังไม่กดส่ง / ยังไม่ส่ง = ยังไม่ทำอะไร
  * ===========================================================================================*/
-function homeroomPill(label, ok) {
-  return ok
-    ? `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-green-100 text-green-900 whitespace-nowrap"><i class="fa-solid fa-circle-check"></i>${label} ส่งแล้ว</span>`
-    : `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 whitespace-nowrap"><i class="fa-solid fa-hourglass-half"></i>${label} ยังไม่ส่ง</span>`;
+const HR_STATE = { data: null, classId: null, summaryByClass: {} };
+
+function hrSubmitState(done, started) {
+  return done ? "done" : started ? "doing" : "none";
 }
 
-function homeroomInfoRowsHtml(items) {
-  return items
+function hrPill(state) {
+  if (state === "done")
+    return `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-green-100 text-green-900 whitespace-nowrap"><i class="fa-solid fa-circle-check"></i>ส่งแล้ว</span>`;
+  if (state === "doing")
+    return `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 whitespace-nowrap"><i class="fa-solid fa-pen-to-square"></i>กำลังส่ง</span>`;
+  return `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 whitespace-nowrap"><i class="fa-solid fa-hourglass-half"></i>ยังไม่ส่ง</span>`;
+}
+
+function hrStatusPill(status) {
+  const t = String(status || "");
+  let cls = "bg-gray-100 text-gray-800";
+  if (t === "กำลังศึกษา") cls = "bg-green-100 text-green-900";
+  else if (t === "ขาดเรียนนาน") cls = "bg-violet-100 text-violet-900";
+  else if (t.indexOf("ย้าย") !== -1) cls = "bg-amber-100 text-amber-900";
+  else if (t.indexOf("พ้น") !== -1) cls = "bg-rose-100 text-rose-900";
+  else if (t === "จบ" || t.indexOf("จบ") !== -1) cls = "bg-sky-100 text-sky-900";
+  return `<span class="inline-flex text-xs font-semibold px-2.5 py-0.5 rounded-full whitespace-nowrap ${cls}">${escapeHtmlText(t || "-")}</span>`;
+}
+
+const HR_STATUS_BAR_COLORS = { "กำลังศึกษา": "#268244", "ขาดเรียนนาน": "#7C3AED", "ย้าย": "#D97706", "พ้นสภาพ": "#E11D48", "จบ": "#0284C7" };
+function hrStatusColor(status) {
+  const t = String(status || "");
+  const key = Object.keys(HR_STATUS_BAR_COLORS).find((k) => t === k || (k !== "กำลังศึกษา" && t.indexOf(k) !== -1));
+  return key ? HR_STATUS_BAR_COLORS[key] : "#9CA3AF";
+}
+
+// แถบสัดส่วน + คำอธิบายใต้แถบ  parts = [{label, value, color}]
+function hrSegmentHtml(parts) {
+  const total = parts.reduce((a, p) => a + p.value, 0);
+  const bar =
+    total > 0
+      ? parts
+          .filter((p) => p.value > 0)
+          .map((p) => `<div style="width:${((p.value * 100) / total).toFixed(2)}%;background:${p.color};height:12px"></div>`)
+          .join("")
+      : "";
+  const legend = parts
     .map(
-      (r) => `
-      <div class="flex items-center justify-between gap-3 py-2 border-t border-gray-100 text-sm text-gray-600">
-        <span>${r[0]}</span><b class="text-wsecondary">${r[1]}</b>
+      (p) => `
+      <div class="flex items-center justify-between gap-3 text-sm text-gray-600">
+        <span><span class="inline-block w-2.5 h-2.5 rounded-sm mr-2 align-middle" style="background:${p.color}"></span>${escapeHtmlText(p.label)}</span>
+        <b class="text-wsecondary">${p.value}</b>
       </div>`
     )
     .join("");
+  return `
+    <div class="flex rounded-full overflow-hidden bg-gray-200" style="height:12px">${bar}</div>
+    <div class="flex flex-col gap-1.5 mt-2.5">${legend}</div>`;
 }
 
-function homeroomCardHtml(title, bigHtml, unit, bodyHtml) {
+function hrCard(title, bodyHtml, extraCls) {
   return `
-    <div class="bg-white rounded-xl shadow overflow-hidden flex flex-col">
+    <div class="bg-white rounded-xl shadow overflow-hidden flex flex-col ${extraCls || ""}">
       <div class="bg-wsecondary text-white px-4 py-2.5 text-sm font-semibold">${title}</div>
-      <div class="p-4 flex flex-col gap-3 flex-1">
-        <p class="text-4xl font-bold text-wsecondary leading-none">${bigHtml}${unit ? ` <span class="text-base font-medium text-gray-500">${unit}</span>` : ""}</p>
-        <div>${bodyHtml}</div>
-      </div>
+      <div class="p-4 flex flex-col gap-3 flex-1">${bodyHtml}</div>
     </div>`;
 }
 
-function homeroomSubjectTableHtml(subjects) {
-  // แถวละ 1 วิชา x 1 ห้อง ตามลำดับที่ backend ส่งมา (ไม่แยกกลุ่มสาระ)
-  const multiRoom = subjects.some((s) => Array.isArray(s.classes) && s.classes.length > 1);
-  let rowsHtml = "";
-  subjects.forEach((s) => {
-    (Array.isArray(s.classes) ? s.classes : []).forEach((c) => {
-      rowsHtml += `
-        <div class="grid items-center gap-x-3 py-2.5 border-t border-gray-100 text-sm text-gray-600" style="grid-template-columns:84px minmax(220px,1fr) 200px 140px 140px">
-          <span class="font-semibold text-wsecondary">${escapeHtmlText(s.subjectId)}</span>
-          <b class="text-wsecondary">${escapeHtmlText(s.subjectName)}${multiRoom ? ` <span class="text-xs font-normal text-gray-500">ห้อง ${escapeHtmlText(c.label)}</span>` : ""}</b>
-          <span>${c.teachers ? "ครู" + escapeHtmlText(c.teachers) : "-"}</span>
-          <span>${homeroomPill("ภาค 1", c.sem1)}</span>
-          <span>${homeroomPill("ภาค 2", c.sem2)}</span>
-        </div>`;
-    });
-  });
+function hrBig(valueHtml, unit) {
+  return `<p class="text-4xl font-bold text-wsecondary leading-none">${valueHtml}${unit ? ` <span class="text-base font-medium text-gray-500">${unit}</span>` : ""}</p>`;
+}
+
+function hrPctBar(label, value) {
+  const has = value !== null && value !== undefined && !isNaN(Number(value));
+  const v = has ? Math.max(0, Math.min(100, Number(value))) : 0;
   return `
-    <div class="bg-white rounded-xl shadow p-4 sm:p-5">
-      <div class="flex items-baseline justify-between mb-2">
-        <h2 class="text-base font-bold text-wsecondary"><i class="fa-solid fa-book mr-1.5 text-wprimary"></i>รายวิชาที่ลงทะเบียน</h2>
-        <span class="text-sm text-gray-500">รวม ${subjects.length} รายวิชา</span>
-      </div>
+    <div class="flex items-center gap-3 text-sm text-gray-600">
+      <span class="w-16 shrink-0">${label}</span>
+      <div class="flex-1 bg-gray-200 rounded-full" style="height:12px"><div class="rounded-full" style="height:12px;width:${v}%;background:#268244"></div></div>
+      <b class="w-14 text-right text-wsecondary">${has ? Number(value).toFixed(2) : "-"}</b>
+    </div>`;
+}
+
+function hrSelectedStudents() {
+  const all = HR_STATE.data.students || [];
+  return all.filter((s) => String(s.classId) === String(HR_STATE.classId));
+}
+
+function hrSelectedSubjects() {
+  // วิชา x ห้องที่เลือก (ตามลำดับที่ backend ส่งมา)
+  const rows = [];
+  (HR_STATE.data.subjects || []).forEach((s) => {
+    const c = (s.classes || []).find((x) => String(x.classId) === String(HR_STATE.classId));
+    if (c) rows.push({ subjectId: s.subjectId, subjectName: s.subjectName, teachers: c.teachers, s1: hrSubmitState(c.sem1, c.started1), s2: hrSubmitState(c.sem2, c.started2) });
+  });
+  return rows;
+}
+
+function hrStudentCardHtml(students) {
+  const active = students.filter((s) => s.isActive);
+  const male = active.filter((s) => s.gender === "ชาย").length;
+  const female = active.filter((s) => s.gender === "หญิง").length;
+  const other = active.length - male - female;
+  const genderParts = [
+    { label: "ชาย", value: male, color: "#121363" },
+    { label: "หญิง", value: female, color: "#E879A9" },
+  ];
+  if (other > 0) genderParts.push({ label: "ไม่ระบุเพศ", value: other, color: "#9CA3AF" });
+
+  const order = ["กำลังศึกษา", "ขาดเรียนนาน"];
+  const counts = {};
+  students.forEach((s) => (counts[s.status || "-"] = (counts[s.status || "-"] || 0) + 1));
+  const statusKeys = Object.keys(counts).sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || counts[b] - counts[a];
+  });
+  const statusParts = statusKeys.map((k) => ({ label: k, value: counts[k], color: hrStatusColor(k) }));
+
+  return hrCard(
+    "นักเรียนในห้อง",
+    `${hrBig(String(active.length), "คน (กำลังศึกษา)")}
+     <div><p class="text-xs font-semibold text-gray-500 mb-1.5">เพศ (นักเรียนที่กำลังศึกษา)</p>${hrSegmentHtml(genderParts)}</div>
+     <div class="border-t border-gray-100 pt-3"><p class="text-xs font-semibold text-gray-500 mb-1.5">สถานะนักเรียนทั้งหมด ${students.length} คน</p>${hrSegmentHtml(statusParts)}</div>`
+  );
+}
+
+function hrStudentListHtml(students) {
+  const cols = "grid-template-columns:52px 96px minmax(160px,1fr) 120px";
+  const rows = students
+    .map(
+      (s) => `
+      <div class="grid items-center gap-x-3 py-2 border-t border-gray-100 text-sm text-gray-600" style="${cols}">
+        <span class="text-center">${s.studentNumber || "-"}</span>
+        <span>${escapeHtmlText(s.studentId)}</span>
+        <b class="text-wsecondary font-semibold">${escapeHtmlText(s.fullName)}</b>
+        <span>${hrStatusPill(s.status)}</span>
+      </div>`
+    )
+    .join("");
+  return `
+    <div class="bg-white rounded-xl shadow p-4">
+      <h2 class="text-base font-bold text-wsecondary mb-2"><i class="fa-solid fa-list-ol mr-1.5 text-wprimary"></i>รายชื่อนักเรียน</h2>
       <div class="overflow-x-auto">
-        <div style="min-width:800px">
-          <div class="grid gap-x-3 pb-2 border-b-2 border-wsecondary text-xs font-semibold text-gray-600" style="grid-template-columns:84px minmax(220px,1fr) 200px 140px 140px">
-            <span>รหัสวิชา</span><span>ชื่อวิชา</span><span>ครูผู้สอน</span><span>ภาคเรียนที่ 1</span><span>ภาคเรียนที่ 2</span>
+        <div style="min-width:440px">
+          <div class="grid gap-x-3 pb-2 border-b-2 border-wsecondary text-xs font-semibold text-gray-600" style="${cols}">
+            <span class="text-center">เลขที่</span><span>เลขประจำตัว</span><span>ชื่อ-สกุล</span><span>สถานะ</span>
           </div>
-          ${rowsHtml}
+          <div style="max-height:620px;overflow-y:auto">${rows || '<p class="text-sm text-gray-400 py-6 text-center">ยังไม่มีนักเรียนในห้อง</p>'}</div>
         </div>
       </div>
     </div>`;
 }
 
-function renderHomeroomDashboard(container, data) {
-  const subjects = data.subjects;
-  const total = subjects.length;
-  let done1 = 0;
-  let done2 = 0;
-  subjects.forEach((s) => {
-    const cl = Array.isArray(s.classes) ? s.classes : [];
-    if (cl.length > 0 && cl.every((c) => c.sem1)) done1++;
-    if (cl.length > 0 && cl.every((c) => c.sem2)) done2++;
-  });
-  const cards = Array.isArray(data.cards) ? data.cards : [];
-  const studentCard = cards.find((c) => c.icon === "fa-user-graduate");
-  const activityCard = cards.find((c) => c.icon === "fa-medal");
-  const studentNum = studentCard ? String(studentCard.value).replace(/[^0-9]/g, "") || "-" : "-";
-  const roomLabels = Array.from(new Set(subjects.flatMap((s) => (s.classes || []).map((c) => c.label)))).join(", ");
-
-  const studentBody = homeroomInfoRowsHtml([["ห้องที่ดูแล", escapeHtmlText(roomLabels || "-")]]);
-  const subjectRows = [
-    ["ส่งผลการเรียนแล้ว ภาคเรียนที่ 1", done1 + " / " + total],
-    ["ส่งผลการเรียนแล้ว ภาคเรียนที่ 2", done2 + " / " + total],
+function hrSubjectSummaryHtml(rows) {
+  const count = (key, st) => rows.filter((r) => r[key] === st).length;
+  const part = (key) => [
+    { label: "ส่งแล้ว", value: count(key, "done"), color: "#16A34A" },
+    { label: "กำลังส่ง", value: count(key, "doing"), color: "#0284C7" },
+    { label: "ยังไม่ส่ง", value: count(key, "none"), color: "#F59E0B" },
   ];
-  if (activityCard) subjectRows.push(["กิจกรรมที่บันทึกผลแล้ว", escapeHtmlText(String(activityCard.value).replace(" กิจกรรม", ""))]);
-
-  container.innerHTML = `
-    <div class="grid gap-4 mb-5" style="grid-template-columns:repeat(auto-fit,minmax(270px,1fr))">
-      ${homeroomCardHtml("นักเรียน", escapeHtmlText(studentNum), "คน", studentBody)}
-      ${homeroomCardHtml("รายวิชา", String(total), "วิชา", homeroomInfoRowsHtml(subjectRows))}
-    </div>
-    ${homeroomSubjectTableHtml(subjects)}
-  `;
+  return hrCard(
+    "รายวิชาและการส่งผลการเรียน",
+    `${hrBig(String(rows.length), "รายวิชา")}
+     <div class="grid gap-4" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+       <div><p class="text-xs font-semibold text-gray-500 mb-1.5">ภาคเรียนที่ 1</p>${hrSegmentHtml(part("s1"))}</div>
+       <div><p class="text-xs font-semibold text-gray-500 mb-1.5">ภาคเรียนที่ 2</p>${hrSegmentHtml(part("s2"))}</div>
+     </div>`,
+    "md:col-span-2"
+  );
 }
 
-function renderDashboard(role, data) {
+function hrScoreCardsHtml() {
+  // ช่อง GPA/ร้อยละ จะถูกเติมทีหลังเมื่อ getHomeroomSummaryPageData ตอบกลับ (id = hr-gpa-card / hr-pct-card)
+  return `
+    ${hrCard("GPA ห้อง", `<div id="hr-gpa-card">${hrBig('<span class="text-gray-300">...</span>', "")}<p class="text-xs text-gray-500 mt-2">กำลังคำนวณ</p></div>`)}
+    ${hrCard("คะแนนเฉลี่ยร้อยละของห้อง", `<div id="hr-pct-card" class="flex flex-col gap-3"><p class="text-xs text-gray-500">กำลังคำนวณ</p></div>`)}`;
+}
+
+function hrSubjectTableHtml(rows) {
+  const cols = "grid-template-columns:78px minmax(180px,1fr) 170px 100px 100px";
+  const body = rows
+    .map(
+      (r) => `
+      <div class="grid items-center gap-x-3 py-2.5 border-t border-gray-100 text-sm text-gray-600" style="${cols}">
+        <span class="font-semibold text-wsecondary">${escapeHtmlText(r.subjectId)}</span>
+        <b class="text-wsecondary">${escapeHtmlText(r.subjectName)}</b>
+        <span>${r.teachers ? "ครู" + escapeHtmlText(r.teachers) : "-"}</span>
+        <span>${hrPill(r.s1)}</span>
+        <span>${hrPill(r.s2)}</span>
+      </div>`
+    )
+    .join("");
+  return `
+    <div class="bg-white rounded-xl shadow p-4">
+      <h2 class="text-base font-bold text-wsecondary mb-2"><i class="fa-solid fa-book mr-1.5 text-wprimary"></i>รายวิชาที่ลงทะเบียน</h2>
+      <div class="overflow-x-auto">
+        <div style="min-width:640px">
+          <div class="grid gap-x-3 pb-2 border-b-2 border-wsecondary text-xs font-semibold text-gray-600" style="${cols}">
+            <span>รหัสวิชา</span><span>ชื่อวิชา</span><span>ครูผู้สอน</span><span>ภาคเรียนที่ 1</span><span>ภาคเรียนที่ 2</span>
+          </div>
+          ${body || '<p class="text-sm text-gray-400 py-6 text-center">ยังไม่มีรายวิชา</p>'}
+        </div>
+      </div>
+    </div>`;
+}
+
+function hrFillScoreCards(summaryResult) {
+  const gpaEl = document.getElementById("hr-gpa-card");
+  const pctEl = document.getElementById("hr-pct-card");
+  if (!gpaEl || !pctEl) return;
+  const avg = summaryResult && summaryResult.status === "success" && summaryResult.data ? summaryResult.data.classAverage : null;
+  if (!avg) {
+    gpaEl.innerHTML = `${hrBig("-", "")}<p class="text-xs text-gray-500 mt-2">ยังไม่มีข้อมูล</p>`;
+    pctEl.innerHTML = `<p class="text-xs text-gray-500">ยังไม่มีข้อมูล</p>`;
+    return;
+  }
+  const g = avg.gpax;
+  gpaEl.innerHTML = `${hrBig(g === null || g === undefined ? "-" : Number(g).toFixed(2), "")}<p class="text-xs text-gray-500 mt-2">เฉลี่ยรายคน ถ่วงน้ำหนักด้วยหน่วยกิต (เฉพาะนักเรียนที่กำลังศึกษา)</p>`;
+  const p = avg.percent || {};
+  pctEl.innerHTML = `${hrPctBar("รวมทั้งปี", p.year)}${hrPctBar("ภาคเรียน 1", p.sem1)}${hrPctBar("ภาคเรียน 2", p.sem2)}<p class="text-xs text-gray-500">ไม่ถ่วงน้ำหนัก เฉลี่ยทุกวิชา</p>`;
+}
+
+function hrLoadSummary(classId, firstPromise) {
+  const key = String(classId);
+  if (HR_STATE.summaryByClass[key]) {
+    hrFillScoreCards(HR_STATE.summaryByClass[key]);
+    return;
+  }
+  const userData = JSON.parse(sessionStorage.getItem("wscore_user") || "null");
+  const p = firstPromise || callApi("getHomeroomSummaryPageData", { userId: userData && userData.userId, classId: classId });
+  p.then((r) => {
+    // ผลของห้องอื่นที่ครูเปลี่ยนไปแล้ว ไม่เอามาทับ
+    HR_STATE.summaryByClass[key] = r;
+    if (String(HR_STATE.classId) === key) hrFillScoreCards(r);
+  }).catch(() => {
+    if (String(HR_STATE.classId) === key) hrFillScoreCards(null);
+  });
+}
+
+function hrRender(container, firstSummaryPromise) {
+  const data = HR_STATE.data;
+  const options = Array.isArray(data.classOptions) ? data.classOptions : [];
+  const students = hrSelectedStudents();
+  const subjectRows = hrSelectedSubjects();
+  const selectHtml =
+    options.length > 1
+      ? `<div class="flex items-center gap-2 mb-4 text-sm text-gray-600">ห้องที่ดูแล
+           <select id="hr-class-select" class="border border-gray-300 rounded-lg px-3 py-2 bg-white font-semibold text-wsecondary">
+             ${options.map((o) => `<option value="${escapeHtmlText(o.classId)}" ${String(o.classId) === String(HR_STATE.classId) ? "selected" : ""}>${escapeHtmlText(o.label)}</option>`).join("")}
+           </select></div>`
+      : "";
+
+  container.innerHTML = `
+    ${selectHtml}
+    <div class="grid gap-4 lg:grid-cols-5">
+      <div class="lg:col-span-2 flex flex-col gap-4 min-w-0">
+        ${hrStudentCardHtml(students)}
+        ${hrStudentListHtml(students)}
+      </div>
+      <div class="lg:col-span-3 flex flex-col gap-4 min-w-0">
+        <div class="grid gap-4 md:grid-cols-2">
+          ${hrScoreCardsHtml()}
+          ${hrSubjectSummaryHtml(subjectRows)}
+        </div>
+        ${hrSubjectTableHtml(subjectRows)}
+      </div>
+    </div>`;
+
+  const sel = document.getElementById("hr-class-select");
+  if (sel) {
+    sel.addEventListener("change", function () {
+      HR_STATE.classId = sel.value;
+      hrRender(container, null);
+    });
+  }
+  hrLoadSummary(HR_STATE.classId, firstSummaryPromise);
+}
+
+function renderHomeroomDashboard(container, data, firstSummaryPromise) {
+  HR_STATE.data = data;
+  const options = Array.isArray(data.classOptions) ? data.classOptions : [];
+  HR_STATE.classId = options.length > 0 ? options[0].classId : (data.subjects[0].classes[0] || {}).classId;
+  // ผลสรุปที่เรียกล่วงหน้าเป็นของห้องแรกเท่านั้น (ห้องอื่นเรียกใหม่ตอนเลือก)
+  hrRender(container, firstSummaryPromise);
+}
+
+function renderDashboard(role, data, hrSummaryPromise) {
   const container = document.getElementById("dashboard-content");
 
   // ครูประจำชั้น (ประถม) ที่มีรายวิชา: ใช้หน้าตาแบบใหม่ (Dashboard + Card รายวิชา) — ที่เหลือใช้แบบเดิม
   if (role === "HOMEROOM_TEACHER" && Array.isArray(data.subjects) && data.subjects.length > 0) {
-    renderHomeroomDashboard(container, data);
+    renderHomeroomDashboard(container, data, hrSummaryPromise || null);
     return;
   }
 

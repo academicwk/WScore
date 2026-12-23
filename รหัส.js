@@ -3357,6 +3357,15 @@ function handleGetHomeroomTeachers() {
   return { status: "success", data: homeroomTeachers };
 }
 
+function hasGradeComponentsFor(subjectId, academicYearId, semester) {
+  return getCachedSheetData("GradeComponents", 1800).some(
+    (g) =>
+      String(g.SubjectID) === String(subjectId) &&
+      String(g.AcademicYearID) === String(academicYearId) &&
+      Number(g.Semester) === Number(semester)
+  );
+}
+
 /**
  * สถานะการส่งคะแนนของ 1 รายวิชา แยกตามห้องที่ครูประจำชั้นดูแล (ใช้แสดงที่หน้าแรกครูประจำชั้น)
  * คืน [{ classId, label, teachers, sem1, sem2 }] โดย sem1/sem2 = true เมื่อส่งผลการเรียนภาคเรียนนั้นแล้ว
@@ -3378,9 +3387,32 @@ function buildHomeroomSubjectClassStatus(subjectId, assignmentsInMyClasses, myCl
       teachers: teachers.join(", "),
       sem1: isSemesterSubmitted(subjectId, academicYearId, c.ClassID, 1),
       sem2: isSemesterSubmitted(subjectId, academicYearId, c.ClassID, 2),
+      // "กำลังส่ง" = ครูตั้งช่องเก็บคะแนนของวิชา/ภาคเรียนนี้แล้ว (เริ่มใช้งาน) แต่ยังไม่กดส่งผลการเรียน — 23 ธ.ค. 2569
+      started1: hasGradeComponentsFor(subjectId, academicYearId, 1),
+      started2: hasGradeComponentsFor(subjectId, academicYearId, 2),
     });
   });
   return result;
+}
+
+function buildHomeroomStudentList(classIdSet) {
+  const studentById = {};
+  getSheetData("Students").forEach((st) => (studentById[String(st.StudentID)] = st));
+  return getCachedSheetData("StudentEnrollments", 1800)
+    .filter((e) => classIdSet[String(e.ClassID)] === true)
+    .map((e) => {
+      const st = studentById[String(e.StudentID)] || {};
+      return {
+        classId: e.ClassID,
+        studentId: e.StudentID,
+        studentNumber: Number(e.StudentNumber) || 0,
+        fullName: ((st.PrefixName || "") + (st.FirstName || "") + " " + (st.LastName || "")).trim(),
+        gender: st.Gender || "",
+        status: st.Status || "",
+        isActive: isActiveStudentRow(st),
+      };
+    })
+    .sort((a, b) => a.studentNumber - b.studentNumber);
 }
 
 function handleGetDashboardData(body) {
@@ -3662,6 +3694,9 @@ function handleGetDashboardData(body) {
         progress: [],
         quickActions: [],
         subjects: subjectListRows,
+        // รายชื่อนักเรียนทุกสถานะของห้องที่ดูแล (สำหรับหน้าหลักแบบใหม่) — 23 ธ.ค. 2569
+        classOptions: myClasses.map((c) => ({ classId: c.ClassID, label: c.GradeLevel + "/" + c.RoomNumber })),
+        students: buildHomeroomStudentList(myClassIdSet),
       },
     };
   }

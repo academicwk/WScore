@@ -9,7 +9,7 @@ const MEM = { tables: {}, learned: {}, cold: true }; // อยู่ได้ต
 const BASE_TABLES = ["_ColumnTypes", "UserRoles", "AcademicYears", "Students", "StudentEnrollments", "Subjects", "Classes"];
 const DEFAULT_TABLES = {
   "getDashboardData|SUBJECT_TEACHER": ["TeachingAssignments", "GradeComponents", "GradeSubComponents", "SemesterSubmissions"],
-  "getDashboardData|HOMEROOM_TEACHER": ["TeachingAssignments", "SemesterSubmissions", "Users", "ActivityResults", "Pt12Results"],
+  "getDashboardData|HOMEROOM_TEACHER": ["TeachingAssignments", "SemesterSubmissions", "Users", "ActivityResults", "Pt12Results", "GradeComponents"],
   "getDashboardData|DIRECTOR": ["FinalResults"],
   "getDashboardData|REGISTRAR": [],
   "getDashboardData|ASSISTANT_REGISTRAR": [],
