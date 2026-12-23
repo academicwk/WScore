@@ -596,8 +596,9 @@ function renderDashboard(role, data, hrSummaryPromise) {
 const ST_STATE = { data: null, semester: 1, filter: null, open: null };
 
 const ST_STATUS = {
-  setup: { label: "กำหนดช่องเก็บคะแนน", unit: "รายวิชา", head: "bg-red-700", bar: "bg-red-600" },
+  setup: { label: "กำหนดช่องเก็บคะแนน", unit: "รายวิชา", head: "bg-yellow-500", headText: "text-wsecondary", bar: "bg-yellow-500" },
   doing: { label: "กำลังบันทึก", unit: "ช่อง", head: "bg-amber-800", bar: "bg-amber-600" },
+  empty: { label: "ช่องที่ยังว่าง", unit: "ช่อง", head: "bg-red-700", bar: "bg-red-600" },
   ready: { label: "บันทึกครบแล้ว", unit: "ห้อง", head: "bg-blue-700", bar: "bg-blue-600" },
   done: { label: "ส่งคะแนนแล้ว", unit: "ห้อง", head: "bg-green-800", bar: "bg-wprimary" },
 };
@@ -606,13 +607,16 @@ const ST_STATUS = {
 function stMatch(r, card) {
   if (card === "setup") return r.setup;
   if (card === "done") return r.submitted;
+  if (card === "empty") return r.filled < r.required;
   return !r.submitted && r.score === (card === "doing" ? "in_progress" : "complete");
 }
 
 // ตัวเลขบนการ์ด: "กำหนดช่อง" = รายวิชาที่ตั้งช่องครบทุกหน่วยแล้ว / "กำลังบันทึก" = ช่องคะแนนที่ใส่คะแนนแล้วรวมกัน
+// "ช่องที่ยังว่าง" = ช่องคะแนนที่ยังไม่มีคะแนน
 // "บันทึกครบแล้ว" และ "ส่งคะแนนแล้ว" = จำนวนห้อง นับ 1 ต่อ 1 วิชาต่อ 1 ห้อง
 function stCardCount(rows, card) {
   if (card === "doing") return rows.reduce((a, r) => a + r.filled, 0);
+  if (card === "empty") return rows.reduce((a, r) => a + (r.required - r.filled), 0);
   if (card !== "setup") return rows.filter((r) => stMatch(r, card)).length;
   const bySubject = {};
   rows.forEach((r) => {
@@ -624,7 +628,7 @@ function stCardCount(rows, card) {
 
 // จำนวนเต็มของแต่ละการ์ด (หน่วยเดียวกับตัวเลขบนการ์ด): รายวิชาทั้งหมด / ช่องคะแนนที่ต้องบันทึกทั้งหมด / วิชา-ห้องทั้งหมด
 function stCardTotal(rows, card) {
-  if (card === "doing") return rows.reduce((a, r) => a + r.required, 0);
+  if (card === "doing" || card === "empty") return rows.reduce((a, r) => a + r.required, 0);
   if (card !== "setup") return rows.length;
   return new Set(rows.map((r) => String(r.p.subjectId))).size;
 }
@@ -743,8 +747,8 @@ function stRender(container) {
       const total = stCardTotal(rows, k);
       const width = total ? Math.min(100, (count * 100) / total) : 0;
       return `
-      <button type="button" data-st-filter="${k}" aria-pressed="${ST_STATE.filter === k}" class="flex flex-col text-left bg-white rounded-xl shadow overflow-hidden border-2 ${ST_STATE.filter === k ? "border-wsecondary" : "border-transparent"}">
-        <span class="${st.head} text-white px-4 py-2 text-sm font-semibold">${st.label}</span>
+      <button type="button" data-st-filter="${k}" aria-pressed="${ST_STATE.filter === k}" class="flex flex-col text-left ${k === "done" ? "col-span-2 lg:col-span-1" : ""} bg-white rounded-xl shadow overflow-hidden border-2 ${ST_STATE.filter === k ? "border-wsecondary" : "border-transparent"}">
+        <span class="${st.head} ${st.headText || "text-white"} px-4 py-2 text-sm font-semibold">${st.label}</span>
         <span class="flex flex-wrap items-baseline gap-x-1.5 px-4 pt-3">
           <span class="text-4xl font-bold text-wsecondary leading-none">${count.toLocaleString()}</span>
           <span class="text-sm text-gray-500">/${total.toLocaleString()}</span>
@@ -765,8 +769,8 @@ function stRender(container) {
       </div>
       <div class="flex flex-wrap gap-2">${tab(1)}${tab(2)}</div>
     </div>
-    <div class="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3 mb-4">
-      <div class="col-span-2 lg:col-span-4 xl:col-span-1 flex flex-col justify-between gap-2 bg-wsecondary text-white rounded-xl shadow px-4 py-3">
+    <div class="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3 mb-4">
+      <div class="col-span-2 lg:col-span-1 flex flex-col justify-between gap-2 bg-wsecondary text-white rounded-xl shadow px-4 py-3">
         <span class="text-lg font-bold">ความคืบหน้า</span>
         <span class="text-6xl font-bold leading-none">${sumRequired ? Math.floor((sumFilled * 100) / sumRequired) + "%" : "-"}</span>
         <div class="h-3 rounded-full overflow-hidden" style="background:rgba(255,255,255,.22)">
