@@ -598,15 +598,17 @@ const ST_STATE = { data: null, semester: 1, filter: null, open: null };
 const ST_STATUS = {
   none: { label: "รอกำหนดช่องเก็บคะแนน", unit: "รายวิชา", head: "bg-red-700", pill: "bg-red-100 text-red-800", bar: "bg-red-600", order: 0 },
   doing: { label: "กำลังบันทึก", unit: "ช่อง", head: "bg-amber-800", pill: "bg-amber-100 text-amber-800", bar: "bg-amber-600", order: 1 },
-  ready: { label: "บันทึกครบแล้ว", unit: "รายวิชา", head: "bg-blue-700", pill: "bg-blue-100 text-blue-800", bar: "bg-blue-600", order: 2 },
-  done: { label: "ส่งคะแนนแล้ว", unit: "รายวิชา", head: "bg-green-800", pill: "bg-green-100 text-green-800", bar: "bg-wprimary", order: 3 },
+  ready: { label: "บันทึกครบแล้ว", unit: "ห้อง", head: "bg-blue-700", pill: "bg-blue-100 text-blue-800", bar: "bg-blue-600", order: 2 },
+  done: { label: "ส่งคะแนนแล้ว", unit: "ห้อง", head: "bg-green-800", pill: "bg-green-100 text-green-800", bar: "bg-wprimary", order: 3 },
 };
 
-// ตัวเลขบนการ์ด: "กำลังบันทึก" = ช่องคะแนนรายคนที่ยังว่างรวมกัน / สถานะอื่น = จำนวนรายวิชา (ไม่ซ้ำ)
+// ตัวเลขบนการ์ด: "กำลังบันทึก" = ช่องคะแนนรายคนที่ยังว่างรวมกัน / "รอกำหนดช่อง" = จำนวนรายวิชา (ไม่ซ้ำ)
+// "บันทึกครบแล้ว" และ "ส่งคะแนนแล้ว" = จำนวนห้อง นับ 1 ต่อ 1 วิชาต่อ 1 ห้อง
 // วิชาที่สอนหลายห้องและมีหลายสถานะ จะถูกนับในทุกการ์ดที่เกี่ยวข้อง
 function stCardCount(rows, status) {
   const list = rows.filter((r) => r.status === status);
   if (status === "doing") return list.reduce((a, r) => a + (r.required - r.filled), 0);
+  if (status !== "none") return list.length;
   return new Set(list.map((r) => String(r.p.subjectId))).size;
 }
 
