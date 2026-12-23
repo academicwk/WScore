@@ -612,6 +612,13 @@ function stCardCount(rows, status) {
   return new Set(list.map((r) => String(r.p.subjectId))).size;
 }
 
+// จำนวนเต็มของแต่ละการ์ด (หน่วยเดียวกับตัวเลขบนการ์ด): รายวิชาทั้งหมด / ช่องคะแนนที่ต้องบันทึกทั้งหมด / วิชา-ห้องทั้งหมด
+function stCardTotal(rows, status) {
+  if (status === "doing") return rows.reduce((a, r) => a + r.required, 0);
+  if (status !== "none") return rows.length;
+  return new Set(rows.map((r) => String(r.p.subjectId))).size;
+}
+
 // แปลง 1 วิชา/ห้อง ของภาคที่เลือก ให้เป็นสถานะ + จำนวนช่อง
 function stRow(p, semester) {
   const parts = (semester === 1 ? p.semester1Components : p.semester2Components) || [];
@@ -713,12 +720,19 @@ function stRender(container) {
   const cards = Object.keys(ST_STATUS)
     .map((k) => {
       const st = ST_STATUS[k];
+      const count = stCardCount(rows, k);
+      const total = stCardTotal(rows, k);
+      const width = total ? Math.min(100, (count * 100) / total) : 0;
       return `
       <button type="button" data-st-filter="${k}" aria-pressed="${ST_STATE.filter === k}" class="flex flex-col text-left bg-white rounded-xl shadow overflow-hidden border-2 ${ST_STATE.filter === k ? "border-wsecondary" : "border-transparent"}">
         <span class="${st.head} text-white px-4 py-2 text-sm font-semibold">${st.label}</span>
-        <span class="flex items-baseline gap-1.5 px-4 py-3">
-          <span class="text-4xl font-bold text-wsecondary leading-none">${stCardCount(rows, k).toLocaleString()}</span>
+        <span class="flex flex-wrap items-baseline gap-x-1.5 px-4 pt-3">
+          <span class="text-4xl font-bold text-wsecondary leading-none">${count.toLocaleString()}</span>
+          <span class="text-sm text-gray-500">/${total.toLocaleString()}</span>
           <span class="text-sm text-gray-600">${st.unit}</span>
+        </span>
+        <span class="block mx-4 mt-2.5 mb-3.5 h-2 bg-gray-200 rounded-full overflow-hidden">
+          <span class="block h-2 ${st.bar}" style="width:${width.toFixed(2)}%"></span>
         </span>
       </button>`;
     })
