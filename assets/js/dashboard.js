@@ -765,11 +765,19 @@ function stRender(container) {
       </div>
       <div class="flex flex-wrap gap-2">${tab(1)}${tab(2)}</div>
     </div>
+    <div class="bg-wsecondary text-white rounded-xl shadow px-5 py-4 mb-3">
+      <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
+        <span class="text-xl sm:text-2xl font-bold">ความคืบหน้า</span>
+        <span class="text-6xl sm:text-7xl font-bold leading-none">${sumRequired ? Math.floor((sumFilled * 100) / sumRequired) + "%" : "-"}</span>
+      </div>
+      <div class="h-4 rounded-full overflow-hidden mt-3" style="background:rgba(255,255,255,.22)">
+        <div class="h-4 bg-green-400" style="width:${sumRequired ? Math.min(100, (sumFilled * 100) / sumRequired).toFixed(2) : 0}%"></div>
+      </div>
+    </div>
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">${cards}</div>
     <div class="bg-white rounded-xl shadow overflow-hidden">
       <div class="flex flex-wrap justify-between gap-2 bg-wsecondary text-white px-4 py-2.5 text-sm font-semibold">
         <span>${ST_STATE.filter ? "รายวิชาที่สอน · " + ST_STATUS[ST_STATE.filter].label : "รายวิชาที่สอน · เรียงงานค้างก่อน"}</span>
-        <span class="font-medium">กรอกแล้วรวม ${sumRequired ? Math.floor((sumFilled * 100) / sumRequired) + "%" : "-"}</span>
       </div>
       ${shown.length ? shown.map(stRowHtml).join("") : '<p class="px-4 py-6 text-center text-gray-600">ไม่มีรายการในสถานะนี้</p>'}
     </div>`;
