@@ -31,15 +31,6 @@ document.addEventListener("DOMContentLoaded", async function () {
   });
   document.getElementById("classFilter").addEventListener("change", loadFinalizeIfReady);
 
-  // เปิดจากปุ่มในหน้าหลัก (?subjectId=&classId=) เลือกให้อัตโนมัติ
-  const link = new URLSearchParams(window.location.search);
-  if (link.get("subjectId")) {
-    document.getElementById("subjectFilter").value = link.get("subjectId");
-    renderClassOptionsForSubject();
-    document.getElementById("classFilter").value = link.get("classId") || "";
-    loadFinalizeIfReady();
-  }
-
   prefetchFinalizeData();
   // รีเฟรชข้อมูลห้องที่เปิดอยู่เบื้องหลังเป็นระยะ (ไม่ทำตอนกำลังส่ง/ดึงผลการเรียน)
   swrStartAutoRefresh(() => (isFinalizeActionRunning ? null : loadFinalizeIfReady(true)));

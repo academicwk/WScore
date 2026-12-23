@@ -591,16 +591,24 @@ function renderDashboard(role, data, hrSummaryPromise) {
 /* =========================================================================================
  * หน้าหลักครูประจำวิชา (23 ธ.ค. 2569) : การ์ดสถานะ 4 ใบ + รายการวิชา/ห้อง เรียงงานค้างก่อน
  * ข้อมูลมาจาก getDashboardData ครั้งเดียว การกรอง/สลับภาค/กางรายหน่วย ทำในเบราว์เซอร์
- * ยังไม่ตั้งช่อง = ไม่มีช่องให้กรอก / กำลังกรอก = ยังมีช่องว่าง / ครบ รอส่ง = กรอกครบยังไม่กดส่ง / ส่งแล้ว
+ * รอกำหนดช่องเก็บคะแนน = ไม่มีช่องให้กรอก / กำลังบันทึก = ยังมีช่องว่าง / บันทึกครบแล้ว = ครบยังไม่กดส่ง / ส่งคะแนนแล้ว
  * ===========================================================================================*/
 const ST_STATE = { data: null, semester: 1, filter: null, open: null };
 
 const ST_STATUS = {
-  none: { label: "ยังไม่ตั้งช่อง", hint: "ต้องตั้งช่องเก็บคะแนนก่อน", head: "bg-red-700", pill: "bg-red-100 text-red-800", bar: "bg-red-600", order: 0 },
-  doing: { label: "กำลังกรอก", hint: "ยังมีช่องคะแนนว่าง", head: "bg-amber-800", pill: "bg-amber-100 text-amber-800", bar: "bg-amber-600", order: 1 },
-  ready: { label: "ครบ รอส่ง", hint: "กรอกครบแล้ว ยังไม่ส่งผล", head: "bg-blue-700", pill: "bg-blue-100 text-blue-800", bar: "bg-blue-600", order: 2 },
-  done: { label: "ส่งแล้ว", hint: "เสร็จเรียบร้อย", head: "bg-green-800", pill: "bg-green-100 text-green-800", bar: "bg-wprimary", order: 3 },
+  none: { label: "รอกำหนดช่องเก็บคะแนน", unit: "รายวิชา", head: "bg-red-700", pill: "bg-red-100 text-red-800", bar: "bg-red-600", order: 0 },
+  doing: { label: "กำลังบันทึก", unit: "ช่อง", head: "bg-amber-800", pill: "bg-amber-100 text-amber-800", bar: "bg-amber-600", order: 1 },
+  ready: { label: "บันทึกครบแล้ว", unit: "รายวิชา", head: "bg-blue-700", pill: "bg-blue-100 text-blue-800", bar: "bg-blue-600", order: 2 },
+  done: { label: "ส่งคะแนนแล้ว", unit: "รายวิชา", head: "bg-green-800", pill: "bg-green-100 text-green-800", bar: "bg-wprimary", order: 3 },
 };
+
+// ตัวเลขบนการ์ด: "กำลังบันทึก" = ช่องคะแนนรายคนที่ยังว่างรวมกัน / สถานะอื่น = จำนวนรายวิชา (ไม่ซ้ำ)
+// วิชาที่สอนหลายห้องและมีหลายสถานะ จะถูกนับในทุกการ์ดที่เกี่ยวข้อง
+function stCardCount(rows, status) {
+  const list = rows.filter((r) => r.status === status);
+  if (status === "doing") return list.reduce((a, r) => a + (r.required - r.filled), 0);
+  return new Set(list.map((r) => String(r.p.subjectId))).size;
+}
 
 // แปลง 1 วิชา/ห้อง ของภาคที่เลือก ให้เป็นสถานะ + จำนวนช่อง
 function stRow(p, semester) {
@@ -620,20 +628,6 @@ function stRow(p, semester) {
   };
 }
 
-// ปุ่มขั้นตอนถัดไปของแต่ละแถว
-function stAction(row) {
-  const s = ST_STATE.semester;
-  const q = "subjectId=" + encodeURIComponent(row.p.subjectId) + "&classId=" + encodeURIComponent(row.p.classId) + "&semester=" + s;
-  const isOpen = (ST_STATE.data.openSemesters || []).indexOf(s) !== -1;
-  if (row.status === "none") return { label: "ตั้งช่องคะแนน", href: "grading.html?" + q, main: true };
-  if (row.status === "doing") return { label: isOpen ? "กรอกคะแนน" : "ดูคะแนน", href: "grade-entry.html?" + q, main: isOpen };
-  if (row.status === "ready") {
-    if (s === 2 && !row.p.isSubmittedSem1) return { label: "ส่งภาค 1 ก่อน", href: "grade-finalize.html?" + q, main: true };
-    return { label: "ส่งผลการเรียน", href: "grade-finalize.html?" + q, main: true };
-  }
-  return { label: "รายงาน ปถ.05", href: "grade-report.html?" + q, main: false };
-}
-
 function stPartHtml(c) {
   const name = c.componentType === "ปลายภาค" ? "สอบปลายภาค" : c.componentName;
   const percent = c.required ? Math.floor((c.filled * 100) / c.required) : 0;
@@ -651,7 +645,6 @@ function stPartHtml(c) {
 
 function stRowHtml(row, index) {
   const st = ST_STATUS[row.status];
-  const action = stAction(row);
   const open = ST_STATE.open === row.key;
   const missing = !row.required
     ? "ยังไม่มีช่องคะแนน"
@@ -678,11 +671,10 @@ function stRowHtml(row, index) {
             <div class="h-2.5 ${st.bar}" style="width:${row.percent}%"></div>
           </div>
         </div>
-        <div style="flex:0 0 120px">
+        <div style="flex:0 0 170px">
           <span class="inline-block text-xs font-bold px-3 py-1 rounded-full whitespace-nowrap ${st.pill}">${st.label}</span>
         </div>
         <div class="flex gap-2">
-          <a href="${action.href}" class="inline-flex items-center justify-center min-h-[44px] min-w-[128px] px-3.5 rounded-lg text-sm font-bold border border-wprimary ${action.main ? "bg-wprimary text-white hover:bg-wprimary-dark" : "bg-white text-wprimary hover:bg-wprimary-light"}">${action.label}</a>
           <button type="button" data-st-toggle="${index}" aria-expanded="${open}" class="min-h-[44px] min-w-[104px] px-3 rounded-lg text-sm font-semibold border border-gray-300 bg-white text-gray-700 hover:bg-gray-50">${open ? "ซ่อน" : "ดูรายหน่วย"}</button>
         </div>
       </div>
@@ -722,11 +714,10 @@ function stRender(container) {
       return `
       <button type="button" data-st-filter="${k}" aria-pressed="${ST_STATE.filter === k}" class="flex flex-col text-left bg-white rounded-xl shadow overflow-hidden border-2 ${ST_STATE.filter === k ? "border-wsecondary" : "border-transparent"}">
         <span class="${st.head} text-white px-4 py-2 text-sm font-semibold">${st.label}</span>
-        <span class="flex items-baseline gap-1.5 px-4 pt-3">
-          <span class="text-4xl font-bold text-wsecondary leading-none">${rows.filter((r) => r.status === k).length}</span>
-          <span class="text-sm text-gray-600">รายการ</span>
+        <span class="flex items-baseline gap-1.5 px-4 py-3">
+          <span class="text-4xl font-bold text-wsecondary leading-none">${stCardCount(rows, k).toLocaleString()}</span>
+          <span class="text-sm text-gray-600">${st.unit}</span>
         </span>
-        <span class="px-4 pt-0.5 pb-3 text-xs text-gray-600">${st.hint}</span>
       </button>`;
     })
     .join("");
@@ -734,7 +725,7 @@ function stRender(container) {
   container.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div>
-        <h1 class="text-2xl font-bold text-wsecondary">งานคะแนนของฉัน</h1>
+        <h1 class="text-2xl font-bold text-wsecondary">Dashboard ครูประจำวิชา</h1>
         <p class="text-sm text-gray-600">ปีการศึกษา ${escapeHtmlText(data.academicYearLabel)} · ${subjectCount} รายวิชา · ${classCount} ห้อง · นักเรียน ${data.studentCount} คน</p>
       </div>
       <div class="flex flex-wrap gap-2">${tab(1)}${tab(2)}</div>

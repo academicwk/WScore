@@ -39,16 +39,6 @@ document.addEventListener("DOMContentLoaded", async function () {
   document.getElementById("classFilter").addEventListener("change", loadEntryIfReady);
   document.getElementById("semesterFilter").addEventListener("change", loadEntryIfReady);
 
-  // เปิดจากปุ่มในหน้าหลัก (?subjectId=&classId=&semester=) เลือกให้อัตโนมัติ
-  const link = new URLSearchParams(window.location.search);
-  if (link.get("subjectId")) {
-    document.getElementById("subjectFilter").value = link.get("subjectId");
-    renderClassOptionsForSubject();
-    document.getElementById("classFilter").value = link.get("classId") || "";
-    document.getElementById("semesterFilter").value = link.get("semester") || "";
-    loadEntryIfReady();
-  }
-
   prefetchEntryData();
   // รีเฟรชข้อมูลห้องที่เปิดอยู่เบื้องหลังเป็นระยะ (ไม่ทำตอนกำลังบันทึก)
   swrStartAutoRefresh(() => (isSavingScores ? null : loadEntryIfReady(true)));
