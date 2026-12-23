@@ -3480,7 +3480,7 @@ function handleGetDashboardData(body) {
   }
 
   if (role === "SUBJECT_TEACHER") {
-    const dashboardCacheKey = "dashboard_SUBJECT_TEACHER_" + userId;
+    const dashboardCacheKey = "dashboard_SUBJECT_TEACHER_v2_" + userId;
     const dashboardCache = CacheService.getScriptCache();
     const cachedDashboard = dashboardCache.get(dashboardCacheKey);
     if (cachedDashboard) {
@@ -3516,19 +3516,37 @@ function handleGetDashboardData(body) {
     );
     const allSemesterSubmissions = getSheetData("SemesterSubmissions");
     const validCellsDash = getValidScoreCellSet();
-    const activeIdsDash = getActiveStudentIdSet();
+    // นักเรียนที่กำลังศึกษาของแต่ละห้อง (ใช้ทั้งนับช่องที่ต้องกรอกและช่องที่กรอกแล้ว ให้ตรงกับเกณฑ์ตอนส่งผลการเรียน)
+    const studentsByClassDash = {};
+    allEnrollments.forEach((e) => {
+      const k = String(e.ClassID);
+      if (!studentsByClassDash[k]) studentsByClassDash[k] = {};
+      studentsByClassDash[k][String(e.StudentID)] = true;
+    });
     const filledByClassComponent = {};
+    const countedCellsDash = {};
     allScores.forEach((s) => {
-      if (
-        validCellsDash[String(s.ComponentID) + "|" + (s.SubComponentID || "")] === true &&
-        activeIdsDash[String(s.StudentID)] === true
-      ) {
-        const fk = String(s.ClassID) + "|" + String(s.ComponentID);
-        filledByClassComponent[fk] = (filledByClassComponent[fk] || 0) + 1;
-      }
+      const roster = studentsByClassDash[String(s.ClassID)];
+      if (!roster || roster[String(s.StudentID)] !== true) return;
+      if (validCellsDash[String(s.ComponentID) + "|" + (s.SubComponentID || "")] !== true) return;
+      const cellKey = s.ClassID + "|" + s.ComponentID + "|" + (s.SubComponentID || "") + "|" + s.StudentID;
+      if (countedCellsDash[cellKey]) return; // แถวซ้ำนับครั้งเดียว
+      countedCellsDash[cellKey] = true;
+      const fk = String(s.ClassID) + "|" + String(s.ComponentID);
+      filledByClassComponent[fk] = (filledByClassComponent[fk] || 0) + 1;
     });
 
-    const progress = myAssignments.map((a) => {
+    // ไม่รวมกิจกรรมพัฒนาผู้เรียน (ไม่มีช่องเก็บคะแนน) และตัดรายการวิชา+ห้องที่ซ้ำ
+    const seenComboDash = {};
+    const scoreAssignments = myAssignments.filter((a) => {
+      const subj = subjects.find((s) => String(s.SubjectID) === String(a.SubjectID));
+      const key = a.SubjectID + "|" + a.ClassID;
+      if (seenComboDash[key] || (subj && subj.SubjectType === "กิจกรรมพัฒนาผู้เรียน")) return false;
+      seenComboDash[key] = true;
+      return true;
+    });
+
+    const progress = scoreAssignments.map((a) => {
       const cls = classes.find((c) => String(c.ClassID) === String(a.ClassID));
       const subj = subjects.find((s) => String(s.SubjectID) === String(a.SubjectID));
       const studentCount = allEnrollments.filter((e) => String(e.ClassID) === String(a.ClassID)).length;
@@ -3557,9 +3575,11 @@ function handleGetDashboardData(body) {
           // นับเฉพาะคะแนนของช่องที่ยังมีอยู่จริง และของนักเรียนที่ "กำลังศึกษา" (ให้สอดคล้องกับจำนวนที่ต้องกรอก)
           const filled = filledByClassComponent[String(a.ClassID) + "|" + String(c.ComponentID)] || 0;
 
-          const percent = required === 0 ? 0 : Math.min(100, Math.round((filled / required) * 100));
+          const percent = required === 0 ? 0 : Math.min(100, Math.floor((filled / required) * 100)); // ปัดลง ไม่ให้ขึ้น 100% ทั้งที่ยังขาด
 
           return {
+            filled: Math.min(filled, required),
+            required: required,
             componentId: c.ComponentID,
             componentName: c.ComponentName,
             componentType: c.ComponentType,
@@ -3579,6 +3599,10 @@ function handleGetDashboardData(body) {
 
       return {
         subjectId: a.SubjectID,
+        classId: a.ClassID,
+        subjectName: subj ? subj.SubjectName : "",
+        className: cls ? cls.GradeLevel + "/" + cls.RoomNumber : String(a.ClassID),
+        studentCount: studentCount,
         label:
           (subj ? a.SubjectID + " " + subj.SubjectName : a.SubjectID) +
           " - " +
@@ -3621,6 +3645,12 @@ function handleGetDashboardData(body) {
       ],
       progress: progress,
       quickActions: [],
+      academicYearId: currentYearId,
+      academicYearLabel: currentYear ? currentYear.Year : "",
+      openSemesters: currentYearId ? [1, 2].filter((n) => isGradingPeriodOpen(currentYearId, n)) : [],
+      studentCount: Object.keys(
+        scoreAssignments.reduce((all, a) => Object.assign(all, studentsByClassDash[String(a.ClassID)] || {}), {})
+      ).length,
     };
 
     try {

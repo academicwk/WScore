@@ -36,7 +36,7 @@ document.addEventListener("DOMContentLoaded", function () {
 async function fetchDashboardData(role, userId) {
   const result = await callApi("getDashboardData", { role, userId });
   if (result.status !== "success") {
-    return { cards: [], progress: [], quickActions: [], subjects: [] };
+    return { cards: [], progress: [], quickActions: [], subjects: [], loadError: result.message || true };
   }
   return result.data;
 }
@@ -485,6 +485,11 @@ function renderHomeroomDashboard(container, data, firstSummaryPromise) {
 function renderDashboard(role, data, hrSummaryPromise) {
   const container = document.getElementById("dashboard-content");
 
+  if (role === "SUBJECT_TEACHER") {
+    renderSubjectDashboard(container, data);
+    return;
+  }
+
   // ครูประจำชั้น (ประถม) ที่มีรายวิชา: ใช้หน้าตาแบบใหม่ (Dashboard + Card รายวิชา) — ที่เหลือใช้แบบเดิม
   if (role === "HOMEROOM_TEACHER" && Array.isArray(data.subjects) && data.subjects.length > 0) {
     renderHomeroomDashboard(container, data, hrSummaryPromise || null);
@@ -581,6 +586,200 @@ function renderDashboard(role, data, hrSummaryPromise) {
     <!-- ส่วนที่ 3 : Quick Actions -->
     ${actionsSectionHtml}
   `;
+}
+
+/* =========================================================================================
+ * หน้าหลักครูประจำวิชา (23 ธ.ค. 2569) : การ์ดสถานะ 4 ใบ + รายการวิชา/ห้อง เรียงงานค้างก่อน
+ * ข้อมูลมาจาก getDashboardData ครั้งเดียว การกรอง/สลับภาค/กางรายหน่วย ทำในเบราว์เซอร์
+ * ยังไม่ตั้งช่อง = ไม่มีช่องให้กรอก / กำลังกรอก = ยังมีช่องว่าง / ครบ รอส่ง = กรอกครบยังไม่กดส่ง / ส่งแล้ว
+ * ===========================================================================================*/
+const ST_STATE = { data: null, semester: 1, filter: null, open: null };
+
+const ST_STATUS = {
+  none: { label: "ยังไม่ตั้งช่อง", hint: "ต้องตั้งช่องเก็บคะแนนก่อน", head: "bg-red-700", pill: "bg-red-100 text-red-800", bar: "bg-red-600", order: 0 },
+  doing: { label: "กำลังกรอก", hint: "ยังมีช่องคะแนนว่าง", head: "bg-amber-800", pill: "bg-amber-100 text-amber-800", bar: "bg-amber-600", order: 1 },
+  ready: { label: "ครบ รอส่ง", hint: "กรอกครบแล้ว ยังไม่ส่งผล", head: "bg-blue-700", pill: "bg-blue-100 text-blue-800", bar: "bg-blue-600", order: 2 },
+  done: { label: "ส่งแล้ว", hint: "เสร็จเรียบร้อย", head: "bg-green-800", pill: "bg-green-100 text-green-800", bar: "bg-wprimary", order: 3 },
+};
+
+// แปลง 1 วิชา/ห้อง ของภาคที่เลือก ให้เป็นสถานะ + จำนวนช่อง
+function stRow(p, semester) {
+  const parts = (semester === 1 ? p.semester1Components : p.semester2Components) || [];
+  const filled = parts.reduce((a, c) => a + (c.filled || 0), 0);
+  const required = parts.reduce((a, c) => a + (c.required || 0), 0);
+  const submitted = semester === 1 ? p.isSubmittedSem1 : p.isSubmittedSem2;
+  const status = submitted ? "done" : required === 0 ? "none" : filled >= required ? "ready" : "doing";
+  return {
+    p,
+    parts,
+    filled,
+    required,
+    status,
+    percent: required ? Math.floor((filled * 100) / required) : 0,
+    key: p.subjectId + "|" + p.classId,
+  };
+}
+
+// ปุ่มขั้นตอนถัดไปของแต่ละแถว
+function stAction(row) {
+  const s = ST_STATE.semester;
+  const q = "subjectId=" + encodeURIComponent(row.p.subjectId) + "&classId=" + encodeURIComponent(row.p.classId) + "&semester=" + s;
+  const isOpen = (ST_STATE.data.openSemesters || []).indexOf(s) !== -1;
+  if (row.status === "none") return { label: "ตั้งช่องคะแนน", href: "grading.html?" + q, main: true };
+  if (row.status === "doing") return { label: isOpen ? "กรอกคะแนน" : "ดูคะแนน", href: "grade-entry.html?" + q, main: isOpen };
+  if (row.status === "ready") {
+    if (s === 2 && !row.p.isSubmittedSem1) return { label: "ส่งภาค 1 ก่อน", href: "grade-finalize.html?" + q, main: true };
+    return { label: "ส่งผลการเรียน", href: "grade-finalize.html?" + q, main: true };
+  }
+  return { label: "รายงาน ปถ.05", href: "grade-report.html?" + q, main: false };
+}
+
+function stPartHtml(c) {
+  const name = c.componentType === "ปลายภาค" ? "สอบปลายภาค" : c.componentName;
+  const percent = c.required ? Math.floor((c.filled * 100) / c.required) : 0;
+  return `
+    <div class="bg-white border border-gray-200 rounded-lg px-3 py-2.5">
+      <div class="flex justify-between gap-2 text-sm">
+        <span class="font-semibold text-gray-700">${escapeHtmlText(name)}</span>
+        <span class="text-gray-600 whitespace-nowrap">${c.required ? c.filled + "/" + c.required : "ยังไม่มีช่องย่อย"}</span>
+      </div>
+      <div class="h-1.5 bg-gray-200 rounded-full overflow-hidden mt-1.5">
+        <div class="h-1.5 ${percent >= 100 ? "bg-wprimary" : "bg-amber-600"}" style="width:${percent}%"></div>
+      </div>
+    </div>`;
+}
+
+function stRowHtml(row, index) {
+  const st = ST_STATUS[row.status];
+  const action = stAction(row);
+  const open = ST_STATE.open === row.key;
+  const missing = !row.required
+    ? "ยังไม่มีช่องคะแนน"
+    : row.filled >= row.required
+    ? "กรอกครบทุกช่อง"
+    : "ยังขาด " + (row.required - row.filled) + " ช่อง";
+  return `
+    <div class="border-b border-gray-200 last:border-0">
+      <div class="flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3.5">
+        <div class="min-w-0" style="flex:1 1 230px">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-semibold rounded-md px-2 py-0.5 bg-indigo-50 text-indigo-800">${escapeHtmlText(row.p.subjectId)}</span>
+            <span class="text-sm font-bold text-wsecondary">${escapeHtmlText(row.p.className)}</span>
+            <span class="text-xs text-gray-600">${row.p.studentCount} คน</span>
+          </div>
+          <p class="font-semibold text-gray-800">${escapeHtmlText(row.p.subjectName)}</p>
+        </div>
+        <div style="flex:2 1 240px">
+          <div class="flex justify-between gap-2 text-xs text-gray-600 mb-1.5">
+            <span>${missing}</span>
+            <span class="font-bold text-wsecondary">${row.required ? row.percent + "%" : "-"}</span>
+          </div>
+          <div class="h-2.5 bg-gray-200 rounded-full overflow-hidden">
+            <div class="h-2.5 ${st.bar}" style="width:${row.percent}%"></div>
+          </div>
+        </div>
+        <div style="flex:0 0 120px">
+          <span class="inline-block text-xs font-bold px-3 py-1 rounded-full whitespace-nowrap ${st.pill}">${st.label}</span>
+        </div>
+        <div class="flex gap-2">
+          <a href="${action.href}" class="inline-flex items-center justify-center min-h-[44px] min-w-[128px] px-3.5 rounded-lg text-sm font-bold border border-wprimary ${action.main ? "bg-wprimary text-white hover:bg-wprimary-dark" : "bg-white text-wprimary hover:bg-wprimary-light"}">${action.label}</a>
+          <button type="button" data-st-toggle="${index}" aria-expanded="${open}" class="min-h-[44px] min-w-[104px] px-3 rounded-lg text-sm font-semibold border border-gray-300 bg-white text-gray-700 hover:bg-gray-50">${open ? "ซ่อน" : "ดูรายหน่วย"}</button>
+        </div>
+      </div>
+      ${
+        open
+          ? `<div class="bg-gray-50 px-4 pt-3 pb-4 grid gap-2.5" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">${
+              row.parts.length ? row.parts.map(stPartHtml).join("") : '<p class="text-sm text-gray-600">ยังไม่ได้ตั้งค่าช่องเก็บคะแนนของภาคเรียนนี้</p>'
+            }</div>`
+          : ""
+      }
+    </div>`;
+}
+
+function stRender(container) {
+  const data = ST_STATE.data;
+  const sem = ST_STATE.semester;
+  const rows = data.progress.map((p) => stRow(p, sem));
+  const shown = rows
+    .filter((r) => !ST_STATE.filter || r.status === ST_STATE.filter)
+    .sort(
+      (a, b) =>
+        ST_STATUS[a.status].order - ST_STATUS[b.status].order ||
+        String(a.p.className).localeCompare(String(b.p.className), "th", { numeric: true }) ||
+        String(a.p.subjectId).localeCompare(String(b.p.subjectId), "th", { numeric: true })
+    );
+  const sumFilled = rows.reduce((a, r) => a + r.filled, 0);
+  const sumRequired = rows.reduce((a, r) => a + r.required, 0);
+  const subjectCount = new Set(data.progress.map((p) => String(p.subjectId))).size;
+  const classCount = new Set(data.progress.map((p) => String(p.classId))).size;
+
+  const tab = (n) =>
+    `<button type="button" data-st-sem="${n}" aria-pressed="${sem === n}" class="min-h-[44px] px-4 rounded-lg text-sm font-semibold border border-wsecondary ${sem === n ? "bg-wsecondary text-white" : "bg-white text-wsecondary"}">ภาคเรียนที่ ${n}${(data.openSemesters || []).indexOf(n) !== -1 ? " · เปิดบันทึก" : ""}</button>`;
+
+  const cards = Object.keys(ST_STATUS)
+    .map((k) => {
+      const st = ST_STATUS[k];
+      return `
+      <button type="button" data-st-filter="${k}" aria-pressed="${ST_STATE.filter === k}" class="flex flex-col text-left bg-white rounded-xl shadow overflow-hidden border-2 ${ST_STATE.filter === k ? "border-wsecondary" : "border-transparent"}">
+        <span class="${st.head} text-white px-4 py-2 text-sm font-semibold">${st.label}</span>
+        <span class="flex items-baseline gap-1.5 px-4 pt-3">
+          <span class="text-4xl font-bold text-wsecondary leading-none">${rows.filter((r) => r.status === k).length}</span>
+          <span class="text-sm text-gray-600">รายการ</span>
+        </span>
+        <span class="px-4 pt-0.5 pb-3 text-xs text-gray-600">${st.hint}</span>
+      </button>`;
+    })
+    .join("");
+
+  container.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div>
+        <h1 class="text-2xl font-bold text-wsecondary">งานคะแนนของฉัน</h1>
+        <p class="text-sm text-gray-600">ปีการศึกษา ${escapeHtmlText(data.academicYearLabel)} · ${subjectCount} รายวิชา · ${classCount} ห้อง · นักเรียน ${data.studentCount} คน</p>
+      </div>
+      <div class="flex flex-wrap gap-2">${tab(1)}${tab(2)}</div>
+    </div>
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">${cards}</div>
+    <div class="bg-white rounded-xl shadow overflow-hidden">
+      <div class="flex flex-wrap justify-between gap-2 bg-wsecondary text-white px-4 py-2.5 text-sm font-semibold">
+        <span>${ST_STATE.filter ? "รายวิชาที่สอน · " + ST_STATUS[ST_STATE.filter].label : "รายวิชาที่สอน · เรียงงานค้างก่อน"}</span>
+        <span class="font-medium">กรอกแล้วรวม ${sumRequired ? Math.floor((sumFilled * 100) / sumRequired) + "%" : "-"}</span>
+      </div>
+      ${shown.length ? shown.map(stRowHtml).join("") : '<p class="px-4 py-6 text-center text-gray-600">ไม่มีรายการในสถานะนี้</p>'}
+    </div>`;
+
+  container.querySelectorAll("[data-st-sem]").forEach((b) =>
+    b.addEventListener("click", () => {
+      Object.assign(ST_STATE, { semester: Number(b.dataset.stSem), filter: null, open: null });
+      stRender(container);
+    })
+  );
+  container.querySelectorAll("[data-st-filter]").forEach((b) =>
+    b.addEventListener("click", () => {
+      ST_STATE.filter = ST_STATE.filter === b.dataset.stFilter ? null : b.dataset.stFilter;
+      stRender(container);
+    })
+  );
+  container.querySelectorAll("[data-st-toggle]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const key = shown[Number(b.dataset.stToggle)].key;
+      ST_STATE.open = ST_STATE.open === key ? null : key;
+      stRender(container);
+    })
+  );
+}
+
+function renderSubjectDashboard(container, data) {
+  if (data.loadError || !data.progress || !data.progress.length) {
+    container.innerHTML = `<div class="bg-white rounded-xl shadow p-10 text-center text-gray-600">${
+      data.loadError ? "โหลดข้อมูลไม่สำเร็จ กรุณารีเฟรชหน้าอีกครั้ง" : "ยังไม่มีรายวิชาที่สอนในปีการศึกษานี้"
+    }</div>`;
+    return;
+  }
+  // ภาคที่แสดงครั้งแรก = ภาคที่เปิดบันทึก ถ้าไม่มี ใช้ภาค 2 เมื่อเริ่มกรอกแล้ว ไม่เช่นนั้นภาค 1
+  const startedSem2 = data.progress.some((p) => (p.semester2Components || []).some((c) => c.filled > 0));
+  Object.assign(ST_STATE, { data, semester: (data.openSemesters || []).length === 1 ? data.openSemesters[0] : startedSem2 ? 2 : 1, filter: null, open: null });
+  stRender(container);
 }
 
 /* =========================================================================================

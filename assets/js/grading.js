@@ -39,6 +39,14 @@ document.addEventListener("DOMContentLoaded", async function () {
   document.getElementById("semesterFilter").addEventListener("change", loadSetupIfReady);
   document.getElementById("subComponentForm").addEventListener("submit", handleSubmitSubComponent);
 
+  // เปิดจากปุ่มในหน้าหลัก (?subjectId=&semester=) เลือกให้อัตโนมัติ
+  const link = new URLSearchParams(window.location.search);
+  if (link.get("subjectId")) {
+    document.getElementById("subjectFilter").value = link.get("subjectId");
+    document.getElementById("semesterFilter").value = link.get("semester") || "";
+    loadSetupIfReady();
+  }
+
   prefetchSetupData();
 });
 

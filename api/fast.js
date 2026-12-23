@@ -8,7 +8,7 @@ const MEM = { tables: {}, learned: {}, cold: true }; // อยู่ได้ต
 // ตารางที่แต่ละ action+บทบาทใช้ (โหลดพร้อมกันในคำขอแรก ไม่ต้องเรียนรู้ทีละตาราง) — ตารางที่ขาดยังโหลดเพิ่มได้เองเหมือนเดิม
 const BASE_TABLES = ["_ColumnTypes", "UserRoles", "AcademicYears", "Students", "StudentEnrollments", "Subjects", "Classes"];
 const DEFAULT_TABLES = {
-  "getDashboardData|SUBJECT_TEACHER": ["TeachingAssignments", "GradeComponents", "GradeSubComponents", "SemesterSubmissions"],
+  "getDashboardData|SUBJECT_TEACHER": ["TeachingAssignments", "GradeComponents", "GradeSubComponents", "SemesterSubmissions", "GradingPeriods"],
   "getDashboardData|HOMEROOM_TEACHER": ["TeachingAssignments", "SemesterSubmissions", "Users", "ActivityResults", "Pt12Results", "GradeComponents", "GradeSubComponents"],
   "getDashboardData|DIRECTOR": ["FinalResults"],
   "getDashboardData|REGISTRAR": [],
