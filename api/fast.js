@@ -9,7 +9,7 @@ const MEM = { tables: {}, learned: {}, cold: true }; // อยู่ได้ต
 const BASE_TABLES = ["_ColumnTypes", "UserRoles", "AcademicYears", "Students", "StudentEnrollments", "Subjects", "Classes"];
 const DEFAULT_TABLES = {
   "getDashboardData|SUBJECT_TEACHER": ["TeachingAssignments", "GradeComponents", "GradeSubComponents", "SemesterSubmissions"],
-  "getDashboardData|HOMEROOM_TEACHER": ["TeachingAssignments", "SemesterSubmissions", "Users", "ActivityResults", "Pt12Results", "GradeComponents"],
+  "getDashboardData|HOMEROOM_TEACHER": ["TeachingAssignments", "SemesterSubmissions", "Users", "ActivityResults", "Pt12Results", "GradeComponents", "GradeSubComponents"],
   "getDashboardData|DIRECTOR": ["FinalResults"],
   "getDashboardData|REGISTRAR": [],
   "getDashboardData|ASSISTANT_REGISTRAR": [],
@@ -161,7 +161,8 @@ module.exports = async function handler(req, res) {
               mark("period" + (r.rows ? r.rows.length : 0));
               continue;
             }
-            const comps = action === "getDashboardData" ? dashboardComponentScope(fresh, String(sess.userId), ids) : null;
+            // กรองช่องคะแนนตามวิชาที่ครูสอน เฉพาะหน้าหลักครูประจำวิชา (หน้าหลักครูประจำชั้นต้องการทุกช่องของห้อง)
+            const comps = action === "getDashboardData" && String(body.role || "") === "SUBJECT_TEACHER" ? dashboardComponentScope(fresh, String(sess.userId), ids) : null;
             const r = await rpc("ws_scores_filtered", { p_class_ids: ids, p_component_ids: comps, p_cols: cols });
             scores[key] = { v: r.v, cols: r.cols, rows: r.rows || [] };
             mark("scores" + (r.rows ? r.rows.length : 0));

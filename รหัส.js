@@ -3357,20 +3357,75 @@ function handleGetHomeroomTeachers() {
   return { status: "success", data: homeroomTeachers };
 }
 
-function hasGradeComponentsFor(subjectId, academicYearId, semester) {
-  return getCachedSheetData("GradeComponents", 1800).some(
-    (g) =>
-      String(g.SubjectID) === String(subjectId) &&
-      String(g.AcademicYearID) === String(academicYearId) &&
-      Number(g.Semester) === Number(semester)
-  );
+/**
+ * สถานะการบันทึกคะแนนของ "วิชา x ห้อง x ภาคเรียน" สำหรับหน้าหลักครูประจำชั้น — 23 ธ.ค. 2569
+ * ใช้เกณฑ์เดียวกับหน้าแรกนายทะเบียน (handleGetRegistrarTeacherProgressOverview):
+ *   ยังไม่เริ่ม (not_started) = ยังไม่มีช่องเก็บคะแนน หรือยังไม่มีคะแนนที่กรอกเลย
+ *   กำลังบันทึก (in_progress) = มีคะแนนแล้วแต่นักเรียนที่กำลังศึกษาบางคนยังกรอกไม่ครบทุกช่อง
+ *   ครบ (complete) = นักเรียนที่กำลังศึกษาทุกคนกรอกครบทุกช่อง
+ * (นับเฉพาะช่องคะแนนที่ยังมีอยู่ ไม่นับคะแนนค้างของช่องที่ถูกลบ) อ่านอย่างเดียว คืนฟังก์ชัน (subjectId, classId, semester) -> สถานะ
+ */
+function buildHomeroomScoreStatusFn(classIds, academicYearId) {
+  const classIdSet = {};
+  classIds.forEach((id) => (classIdSet[String(id)] = true));
+  const validCells = getValidScoreCellSet();
+
+  const subCountByComponent = {};
+  getCachedSheetData("GradeSubComponents", 1800).forEach((sc) => {
+    const k = String(sc.ComponentID);
+    subCountByComponent[k] = (subCountByComponent[k] || 0) + 1;
+  });
+  const expectedBySubjectSem = {};
+  getCachedSheetData("GradeComponents", 1800).forEach((c) => {
+    if (String(c.AcademicYearID) !== String(academicYearId)) return;
+    const k = String(c.SubjectID) + "|" + Number(c.Semester);
+    const add = c.ComponentType === "ปลายภาค" ? 1 : subCountByComponent[String(c.ComponentID)] || 0;
+    expectedBySubjectSem[k] = (expectedBySubjectSem[k] || 0) + add;
+  });
+
+  const studentIdsByClass = {};
+  getActiveEnrollments().forEach((e) => {
+    const k = String(e.ClassID);
+    if (classIdSet[k] !== true) return;
+    if (!studentIdsByClass[k]) studentIdsByClass[k] = [];
+    studentIdsByClass[k].push(String(e.StudentID));
+  });
+
+  // คะแนนที่บันทึกแล้ว จัดกลุ่มตาม วิชา|ห้อง|ภาค -> นักเรียน -> ชุดช่องที่กรอก
+  const recorded = {};
+  getScoresColumnsForClasses(classIds, ["StudentID", "ClassID", "SubjectID", "AcademicYearID", "Semester", "ComponentID", "SubComponentID"]).forEach((sc) => {
+    if (String(sc.AcademicYearID) !== String(academicYearId) || classIdSet[String(sc.ClassID)] !== true) return;
+    const cellKey = String(sc.ComponentID) + "|" + (sc.SubComponentID || "");
+    if (validCells[cellKey] !== true) return;
+    const k = String(sc.SubjectID) + "|" + String(sc.ClassID) + "|" + Number(sc.Semester);
+    if (!recorded[k]) recorded[k] = {};
+    const sid = String(sc.StudentID);
+    if (!recorded[k][sid]) recorded[k][sid] = {};
+    recorded[k][sid][cellKey] = true;
+  });
+
+  return function (subjectId, classId, semester) {
+    const expected = expectedBySubjectSem[String(subjectId) + "|" + Number(semester)] || 0;
+    const studentIds = studentIdsByClass[String(classId)] || [];
+    if (expected === 0 || studentIds.length === 0) return "not_started";
+    const rec = recorded[String(subjectId) + "|" + String(classId) + "|" + Number(semester)] || {};
+    let total = 0;
+    let completeCount = 0;
+    studentIds.forEach((sid) => {
+      const n = rec[sid] ? Object.keys(rec[sid]).length : 0;
+      total += n;
+      if (n >= expected) completeCount++;
+    });
+    if (total === 0) return "not_started";
+    return completeCount === studentIds.length ? "complete" : "in_progress";
+  };
 }
 
 /**
  * สถานะการส่งคะแนนของ 1 รายวิชา แยกตามห้องที่ครูประจำชั้นดูแล (ใช้แสดงที่หน้าแรกครูประจำชั้น)
  * คืน [{ classId, label, teachers, sem1, sem2 }] โดย sem1/sem2 = true เมื่อส่งผลการเรียนภาคเรียนนั้นแล้ว
  */
-function buildHomeroomSubjectClassStatus(subjectId, assignmentsInMyClasses, myClasses, academicYearId) {
+function buildHomeroomSubjectClassStatus(subjectId, assignmentsInMyClasses, myClasses, academicYearId, scoreStatusFn) {
   const users = getCachedSheetData("Users", 300);
   const nameById = {};
   users.forEach((u) => (nameById[String(u.UserID)] = u.FullName));
@@ -3387,9 +3442,9 @@ function buildHomeroomSubjectClassStatus(subjectId, assignmentsInMyClasses, myCl
       teachers: teachers.join(", "),
       sem1: isSemesterSubmitted(subjectId, academicYearId, c.ClassID, 1),
       sem2: isSemesterSubmitted(subjectId, academicYearId, c.ClassID, 2),
-      // "กำลังส่ง" = ครูตั้งช่องเก็บคะแนนของวิชา/ภาคเรียนนี้แล้ว (เริ่มใช้งาน) แต่ยังไม่กดส่งผลการเรียน — 23 ธ.ค. 2569
-      started1: hasGradeComponentsFor(subjectId, academicYearId, 1),
-      started2: hasGradeComponentsFor(subjectId, academicYearId, 2),
+      // สถานะการบันทึกคะแนนตามเกณฑ์เดียวกับแดชบอร์ดนายทะเบียน: not_started / in_progress / complete — 23 ธ.ค. 2569
+      status1: scoreStatusFn ? scoreStatusFn(subjectId, c.ClassID, 1) : "not_started",
+      status2: scoreStatusFn ? scoreStatusFn(subjectId, c.ClassID, 2) : "not_started",
     });
   });
   return result;
@@ -3632,6 +3687,7 @@ function handleGetDashboardData(body) {
     // รายชื่อรายวิชาที่ลงทะเบียนเรียนทั้งหมดของห้อง (ไม่ซ้ำ) เรียงตามลำดับกลุ่มสาระ — 26 ก.ย. 2569
     // ใช้ตรรกะการเรียงเดียวกับตาราง ปถ.06 (sortSubjectsForPt06Report / SUBJECT_GROUP_ORDER_PT06) เพื่อให้สอดคล้องกันทั้งระบบ
     const subjectsMaster = handleGetSubjects().data;
+    const homeroomScoreStatusFn = buildHomeroomScoreStatusFn(myClassIds, currentYearId);
     const assignedSubjectIds = Array.from(new Set(assignmentsInMyClasses.map((a) => String(a.SubjectID))));
     let subjectListRows = assignedSubjectIds
       .map((subjectId) => {
@@ -3643,7 +3699,7 @@ function handleGetDashboardData(body) {
           subjectType: subj.SubjectType || "",
           subjectGroup: subj.SubjectGroup || "",
           // สถานะการส่งคะแนนรายห้อง/ภาคเรียน + ชื่อครูผู้สอน ไว้กำกับติดตามที่หน้าแรก — 8 ต.ค. 2569
-          classes: buildHomeroomSubjectClassStatus(subjectId, assignmentsInMyClasses, myClasses, currentYearId),
+          classes: buildHomeroomSubjectClassStatus(subjectId, assignmentsInMyClasses, myClasses, currentYearId, homeroomScoreStatusFn),
         };
       })
       .filter(Boolean);

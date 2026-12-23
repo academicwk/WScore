@@ -201,16 +201,17 @@ function subjectListSectionHtml(subjects) {
  * ===========================================================================================*/
 const HR_STATE = { data: null, classId: null, summaryByClass: {} };
 
-function hrSubmitState(done, started) {
-  return done ? "done" : started ? "doing" : "none";
+// สถานะการส่ง (เกณฑ์เดียวกับแดชบอร์ดนายทะเบียน): ส่งแล้ว = ครูกดส่งผลการเรียนแล้ว / กำลังส่ง = มีคะแนนที่กรอกแล้วแต่ยังไม่กดส่ง / ยังไม่ส่ง = ยังไม่เริ่มกรอก
+function hrSubmitState(done, scoreStatus) {
+  return done ? "done" : scoreStatus === "in_progress" || scoreStatus === "complete" ? "doing" : "none";
 }
 
 function hrPill(state) {
   if (state === "done")
-    return `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-green-100 text-green-900 whitespace-nowrap"><i class="fa-solid fa-circle-check"></i>ส่งแล้ว</span>`;
+    return `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-green-50 text-green-700 whitespace-nowrap"><i class="fa-solid fa-paper-plane"></i>ส่งแล้ว</span>`;
   if (state === "doing")
-    return `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 whitespace-nowrap"><i class="fa-solid fa-pen-to-square"></i>กำลังส่ง</span>`;
-  return `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 whitespace-nowrap"><i class="fa-solid fa-hourglass-half"></i>ยังไม่ส่ง</span>`;
+    return `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 whitespace-nowrap"><i class="fa-solid fa-spinner"></i>กำลังส่ง</span>`;
+  return `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 whitespace-nowrap"><i class="fa-solid fa-circle-xmark"></i>ยังไม่ส่ง</span>`;
 }
 
 function hrStatusPill(status) {
@@ -288,12 +289,13 @@ function hrSelectedSubjects() {
   const rows = [];
   (HR_STATE.data.subjects || []).forEach((s) => {
     const c = (s.classes || []).find((x) => String(x.classId) === String(HR_STATE.classId));
-    if (c) rows.push({ subjectId: s.subjectId, subjectName: s.subjectName, teachers: c.teachers, s1: hrSubmitState(c.sem1, c.started1), s2: hrSubmitState(c.sem2, c.started2) });
+    if (c) rows.push({ subjectId: s.subjectId, subjectName: s.subjectName, teachers: c.teachers, s1: hrSubmitState(c.sem1, c.status1), s2: hrSubmitState(c.sem2, c.status2) });
   });
   return rows;
 }
 
 function hrStudentCardHtml(students) {
+  // ตัวเลขใหญ่และเพศ นับเฉพาะนักเรียนที่กำลังเรียน (กำลังศึกษา + ขาดเรียนนาน) ส่วนสถานะแสดงครบทุกสถานะ แม้จำนวนเป็น 0
   const active = students.filter((s) => s.isActive);
   const male = active.filter((s) => s.gender === "ชาย").length;
   const female = active.filter((s) => s.gender === "หญิง").length;
@@ -304,19 +306,20 @@ function hrStudentCardHtml(students) {
   ];
   if (other > 0) genderParts.push({ label: "ไม่ระบุเพศ", value: other, color: "#9CA3AF" });
 
-  const order = ["กำลังศึกษา", "ขาดเรียนนาน"];
+  const baseStatuses = ["กำลังศึกษา", "ขาดเรียนนาน", "ย้าย", "พ้นสภาพ", "จบ"];
   const counts = {};
-  students.forEach((s) => (counts[s.status || "-"] = (counts[s.status || "-"] || 0) + 1));
-  const statusKeys = Object.keys(counts).sort((a, b) => {
-    const ia = order.indexOf(a), ib = order.indexOf(b);
-    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || counts[b] - counts[a];
+  baseStatuses.forEach((k) => (counts[k] = 0));
+  students.forEach((s) => {
+    const k = s.status || "ไม่ระบุสถานะ";
+    counts[k] = (counts[k] || 0) + 1;
   });
+  const statusKeys = baseStatuses.concat(Object.keys(counts).filter((k) => baseStatuses.indexOf(k) === -1));
   const statusParts = statusKeys.map((k) => ({ label: k, value: counts[k], color: hrStatusColor(k) }));
 
   return hrCard(
     "นักเรียนในห้อง",
-    `${hrBig(String(active.length), "คน (กำลังศึกษา)")}
-     <div><p class="text-xs font-semibold text-gray-500 mb-1.5">เพศ (นักเรียนที่กำลังศึกษา)</p>${hrSegmentHtml(genderParts)}</div>
+    `${hrBig(String(active.length), "คน")}
+     <div>${hrSegmentHtml(genderParts)}</div>
      <div class="border-t border-gray-100 pt-3"><p class="text-xs font-semibold text-gray-500 mb-1.5">สถานะนักเรียนทั้งหมด ${students.length} คน</p>${hrSegmentHtml(statusParts)}</div>`
   );
 }
@@ -352,8 +355,8 @@ function hrSubjectSummaryHtml(rows) {
   const count = (key, st) => rows.filter((r) => r[key] === st).length;
   const part = (key) => [
     { label: "ส่งแล้ว", value: count(key, "done"), color: "#16A34A" },
-    { label: "กำลังส่ง", value: count(key, "doing"), color: "#0284C7" },
-    { label: "ยังไม่ส่ง", value: count(key, "none"), color: "#F59E0B" },
+    { label: "กำลังส่ง", value: count(key, "doing"), color: "#D97706" },
+    { label: "ยังไม่ส่ง", value: count(key, "none"), color: "#DC2626" },
   ];
   return hrCard(
     "รายวิชาและการส่งผลการเรียน",
@@ -381,7 +384,7 @@ function hrSubjectTableHtml(rows) {
       <div class="grid items-center gap-x-3 py-2.5 border-t border-gray-100 text-sm text-gray-600" style="${cols}">
         <span class="font-semibold text-wsecondary">${escapeHtmlText(r.subjectId)}</span>
         <b class="text-wsecondary">${escapeHtmlText(r.subjectName)}</b>
-        <span>${r.teachers ? "ครู" + escapeHtmlText(r.teachers) : "-"}</span>
+        <span>${r.teachers ? escapeHtmlText(r.teachers) : "-"}</span>
         <span>${hrPill(r.s1)}</span>
         <span>${hrPill(r.s2)}</span>
       </div>`
@@ -412,9 +415,9 @@ function hrFillScoreCards(summaryResult) {
     return;
   }
   const g = avg.gpax;
-  gpaEl.innerHTML = `${hrBig(g === null || g === undefined ? "-" : Number(g).toFixed(2), "")}<p class="text-xs text-gray-500 mt-2">เฉลี่ยรายคน ถ่วงน้ำหนักด้วยหน่วยกิต (เฉพาะนักเรียนที่กำลังศึกษา)</p>`;
+  gpaEl.innerHTML = `${hrBig(g === null || g === undefined ? "-" : Number(g).toFixed(2), "")}`;
   const p = avg.percent || {};
-  pctEl.innerHTML = `${hrPctBar("รวมทั้งปี", p.year)}${hrPctBar("ภาคเรียน 1", p.sem1)}${hrPctBar("ภาคเรียน 2", p.sem2)}<p class="text-xs text-gray-500">ไม่ถ่วงน้ำหนัก เฉลี่ยทุกวิชา</p>`;
+  pctEl.innerHTML = `${hrPctBar("รวมทั้งปี", p.year)}${hrPctBar("ภาคเรียน 1", p.sem1)}${hrPctBar("ภาคเรียน 2", p.sem2)}`;
 }
 
 function hrLoadSummary(classId, firstPromise) {
@@ -449,12 +452,12 @@ function hrRender(container, firstSummaryPromise) {
 
   container.innerHTML = `
     ${selectHtml}
-    <div class="grid gap-4 lg:grid-cols-5">
-      <div class="lg:col-span-2 flex flex-col gap-4 min-w-0">
+    <div class="grid gap-4 lg:grid-cols-2">
+      <div class="flex flex-col gap-4 min-w-0">
         ${hrStudentCardHtml(students)}
         ${hrStudentListHtml(students)}
       </div>
-      <div class="lg:col-span-3 flex flex-col gap-4 min-w-0">
+      <div class="flex flex-col gap-4 min-w-0">
         <div class="grid gap-4 md:grid-cols-2">
           ${hrScoreCardsHtml()}
           ${hrSubjectSummaryHtml(subjectRows)}
