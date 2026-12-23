@@ -749,12 +749,12 @@ function stRender(container) {
       return `
       <button type="button" data-st-filter="${k}" aria-pressed="${ST_STATE.filter === k}" class="flex flex-col text-left ${k === "done" ? "col-span-2 lg:col-span-1" : ""} bg-white rounded-xl shadow overflow-hidden border-2 ${ST_STATE.filter === k ? "border-wsecondary" : "border-transparent"}">
         <span class="${st.head} ${st.headText || "text-white"} px-4 py-2 text-sm font-semibold">${st.label}</span>
-        <span class="flex flex-wrap items-baseline gap-x-1.5 px-4 pt-3">
-          <span class="text-4xl font-bold text-wsecondary leading-none">${count.toLocaleString()}</span>
-          <span class="text-sm text-gray-500">/${total.toLocaleString()}</span>
-          <span class="text-sm text-gray-600">${st.unit}</span>
+        <span class="flex items-baseline gap-x-1 px-3 pt-3 whitespace-nowrap">
+          <span class="${total >= 10000 ? "text-2xl" : "text-3xl"} font-bold text-wsecondary leading-none">${count.toLocaleString()}</span>
+          <span class="text-xs text-gray-500">/${total.toLocaleString()}</span>
+          <span class="text-xs text-gray-600">${st.unit}</span>
         </span>
-        <span class="block mx-4 mt-2.5 mb-3.5 h-2 bg-gray-200 rounded-full overflow-hidden">
+        <span class="block mx-3 mt-2.5 mb-3.5 h-2 bg-gray-200 rounded-full overflow-hidden">
           <span class="block h-2 ${st.bar}" style="width:${width.toFixed(2)}%"></span>
         </span>
       </button>`;
