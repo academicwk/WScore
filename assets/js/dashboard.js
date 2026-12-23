@@ -245,15 +245,15 @@ function hrSegmentHtml(parts) {
   const legend = parts
     .map(
       (p) => `
-      <div class="flex items-center justify-between gap-3 text-sm text-gray-600">
-        <span><span class="inline-block w-2.5 h-2.5 rounded-sm mr-2 align-middle" style="background:${p.color}"></span>${escapeHtmlText(p.label)}</span>
+      <span class="inline-flex items-center gap-1.5 text-sm text-gray-600 whitespace-nowrap">
+        <span class="inline-block w-2.5 h-2.5 rounded-sm" style="background:${p.color}"></span>${escapeHtmlText(p.label)}
         <b class="text-wsecondary">${p.value}</b>
-      </div>`
+      </span>`
     )
     .join("");
   return `
     <div class="flex rounded-full overflow-hidden bg-gray-200" style="height:12px">${bar}</div>
-    <div class="flex flex-col gap-1.5 mt-2.5">${legend}</div>`;
+    <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2.5">${legend}</div>`;
 }
 
 function hrCard(title, bodyHtml, extraCls) {
@@ -325,7 +325,7 @@ function hrStudentCardHtml(students) {
 }
 
 function hrStudentListHtml(students) {
-  const cols = "grid-template-columns:52px 96px minmax(160px,1fr) 120px";
+  const cols = "grid-template-columns:44px 84px minmax(0,1fr) 108px";
   const rows = students
     .map(
       (s) => `
@@ -340,13 +340,11 @@ function hrStudentListHtml(students) {
   return `
     <div class="bg-white rounded-xl shadow p-4">
       <h2 class="text-base font-bold text-wsecondary mb-2"><i class="fa-solid fa-list-ol mr-1.5 text-wprimary"></i>รายชื่อนักเรียน</h2>
-      <div class="overflow-x-auto">
-        <div style="min-width:440px">
-          <div class="grid gap-x-3 pb-2 border-b-2 border-wsecondary text-xs font-semibold text-gray-600" style="${cols}">
-            <span class="text-center">เลขที่</span><span>เลขประจำตัว</span><span>ชื่อ-สกุล</span><span>สถานะ</span>
-          </div>
-          <div style="max-height:620px;overflow-y:auto">${rows || '<p class="text-sm text-gray-400 py-6 text-center">ยังไม่มีนักเรียนในห้อง</p>'}</div>
+      <div>
+        <div class="grid gap-x-3 pb-2 border-b-2 border-wsecondary text-xs font-semibold text-gray-600" style="${cols}">
+          <span class="text-center">เลขที่</span><span>เลขประจำตัว</span><span>ชื่อ-สกุล</span><span>สถานะ</span>
         </div>
+        <div style="max-height:620px;overflow-y:auto">${rows || '<p class="text-sm text-gray-400 py-6 text-center">ยังไม่มีนักเรียนในห้อง</p>'}</div>
       </div>
     </div>`;
 }
@@ -377,14 +375,16 @@ function hrScoreCardsHtml() {
 }
 
 function hrSubjectTableHtml(rows) {
-  const cols = "grid-template-columns:78px minmax(180px,1fr) 170px 100px 100px";
+  const cols = "grid-template-columns:minmax(0,1fr) minmax(0,120px) 88px 88px";
   const body = rows
     .map(
       (r) => `
       <div class="grid items-center gap-x-3 py-2.5 border-t border-gray-100 text-sm text-gray-600" style="${cols}">
-        <span class="font-semibold text-wsecondary">${escapeHtmlText(r.subjectId)}</span>
-        <b class="text-wsecondary">${escapeHtmlText(r.subjectName)}</b>
-        <span>${r.teachers ? escapeHtmlText(r.teachers) : "-"}</span>
+        <div class="min-w-0">
+          <span class="inline-block text-[11px] leading-4 font-semibold px-1.5 rounded bg-indigo-50 text-indigo-800 mb-0.5">${escapeHtmlText(r.subjectId)}</span>
+          <b class="block text-wsecondary leading-snug">${escapeHtmlText(r.subjectName)}</b>
+        </div>
+        <span class="min-w-0 break-words">${r.teachers ? escapeHtmlText(r.teachers) : "-"}</span>
         <span>${hrPill(r.s1)}</span>
         <span>${hrPill(r.s2)}</span>
       </div>`
@@ -393,13 +393,11 @@ function hrSubjectTableHtml(rows) {
   return `
     <div class="bg-white rounded-xl shadow p-4">
       <h2 class="text-base font-bold text-wsecondary mb-2"><i class="fa-solid fa-book mr-1.5 text-wprimary"></i>รายวิชาที่ลงทะเบียน</h2>
-      <div class="overflow-x-auto">
-        <div style="min-width:640px">
-          <div class="grid gap-x-3 pb-2 border-b-2 border-wsecondary text-xs font-semibold text-gray-600" style="${cols}">
-            <span>รหัสวิชา</span><span>ชื่อวิชา</span><span>ครูผู้สอน</span><span>ภาคเรียนที่ 1</span><span>ภาคเรียนที่ 2</span>
-          </div>
-          ${body || '<p class="text-sm text-gray-400 py-6 text-center">ยังไม่มีรายวิชา</p>'}
+      <div>
+        <div class="grid gap-x-3 pb-2 border-b-2 border-wsecondary text-xs font-semibold text-gray-600" style="${cols}">
+          <span>รายวิชา</span><span>ครูผู้สอน</span><span>ภาคเรียนที่ 1</span><span>ภาคเรียนที่ 2</span>
         </div>
+        ${body || '<p class="text-sm text-gray-400 py-6 text-center">ยังไม่มีรายวิชา</p>'}
       </div>
     </div>`;
 }
