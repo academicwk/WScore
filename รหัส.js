@@ -4961,8 +4961,32 @@ function fillPt06Sheet(sheet, student, enrollment, cls, academicYear, printed, m
   ]);
   sheet.getRange(36 + rowOffset, 5).setValue(printed.gpa !== null ? printed.gpa : "-");
 
-  // E37 (คุณลักษณะอันพึงประสงค์) / E38 (อ่านคิดวิเคราะห์เขียน) / E39 (ผลกิจกรรมพัฒนาผู้เรียนภาพรวม)
-  // ยังไม่มีแหล่งข้อมูลในระบบ (รอโมดูลประเมินคุณลักษณะที่จะพัฒนาในอนาคต) — เว้นว่างไว้ตามที่ตกลงกับผู้ใช้ ไม่เขียนทับค่าเดิมในเทมเพลต
+  // E37 (คุณลักษณะอันพึงประสงค์) / E38 (อ่านคิดวิเคราะห์เขียน) จากชีต YearEvaluations ของปีเดียวกับรายงาน (25 ธ.ค. 2569)
+  // ยังไม่มีผล = ไม่เขียนทับค่าในเทมเพลต; E39 (กิจกรรมพัฒนาผู้เรียนภาพรวม) ยังไม่มีแหล่งข้อมูล
+  const yeval = pt06YearEvaluation_(academicYear.AcademicYearID, student.StudentID);
+  if (yeval.characteristics) sheet.getRange(37 + rowOffset, 5).setValue(yeval.characteristics);
+  if (yeval.readThink) sheet.getRange(38 + rowOffset, 5).setValue(yeval.readThink);
+}
+
+// ผลคุณลักษณะฯ/อ่านคิดเขียนสำหรับ ปถ.06 — อ่านชีตครั้งเดียวต่อการรัน (ออกทั้งห้องไม่อ่านซ้ำต่อคน)
+// อ่านไม่ได้ (เช่น ยังไม่สร้างชีต) = เว้นว่าง ไม่ให้การออกรายงานล้ม
+let PT06_YEVAL_MAP = null;
+function pt06YearEvaluation_(academicYearId, studentId) {
+  if (!PT06_YEVAL_MAP) {
+    PT06_YEVAL_MAP = {};
+    try {
+      const words = { "3": "ดีเยี่ยม", "2": "ดี", "1": "ผ่าน", "0": "ไม่ผ่าน" };
+      getSheetData(YEVAL_SHEET).forEach((r) => {
+        PT06_YEVAL_MAP[r.AcademicYearID + "|" + r.StudentID] = {
+          characteristics: words[String(r.Characteristics)] || "",
+          readThink: words[String(r.ReadThinkWrite)] || "",
+        };
+      });
+    } catch (err) {
+      Logger.log("ปถ.06: อ่านผลประเมินรายปีไม่ได้ " + err);
+    }
+  }
+  return PT06_YEVAL_MAP[academicYearId + "|" + studentId] || {};
 }
 
 /**
