@@ -368,7 +368,7 @@ function Pt01_1_CreateLog() {
 function YearEval_1_Create() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const name = "YearEvaluations";
-  const headers = ["EvaluationID", "StudentID", "AcademicYearID", "GradeLevel", "Characteristics", "ReadThinkWrite", "RecordedBy", "RecordedAt"];
+  const headers = ["EvaluationID", "StudentID", "AcademicYearID", "GradeLevel", "Characteristics", "ReadThinkWrite", "RecordedBy", "RecordedAt", "Activity"];
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error("ระบบกำลังบันทึกข้อมูลอื่นอยู่ กรุณาลองใหม่อีกครั้ง");
   const log = [];
@@ -390,6 +390,41 @@ function YearEval_1_Create() {
     SB_rpc_("ws_replace", { p_table: name, p_filter_col: null, p_filter_vals: null, p_rows: data.rows });
     const remote = SB_remoteChecksum_(name);
     log.push("Supabase: ตาราง " + name + " พร้อม (" + remote.n + " แถว)");
+  } catch (e) {
+    log.push("ส่งไป Supabase ไม่สำเร็จ (ชีตปลอดภัย): " + e.message);
+  }
+  Logger.log(log.join("\n"));
+  return log;
+}
+
+// เพิ่มคอลัมน์ Activity (กิจกรรมพัฒนาผู้เรียน ผ/มผ) ต่อท้ายชีต YearEvaluations — รันครั้งเดียว ไม่แตะข้อมูลเดิม (25 ธ.ค. 2569)
+function YearEval_2_AddActivityColumn() {
+  const name = "YearEvaluations";
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("ระบบกำลังบันทึกข้อมูลอื่นอยู่ กรุณาลองใหม่อีกครั้ง");
+  const log = [];
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+    if (!sheet) throw new Error("ไม่พบชีต " + name);
+    const last = sheet.getLastColumn();
+    const headers = sheet.getRange(1, 1, 1, last).getValues()[0].map((h) => String(h).trim());
+    if (headers.indexOf("Activity") !== -1) {
+      log.push("มีคอลัมน์ Activity อยู่แล้ว ไม่เปลี่ยนแปลงชีต");
+    } else {
+      if (sheet.getMaxColumns() <= last) sheet.insertColumnAfter(last);
+      sheet.getRange(1, last + 1, sheet.getMaxRows(), 1).setNumberFormat("@");
+      sheet.getRange(1, last + 1).setValue("Activity").setFontWeight("bold");
+      SpreadsheetApp.flush();
+      log.push("เพิ่มคอลัมน์ Activity แล้ว");
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  invalidateSheetCache(name);
+  try {
+    const data = SB_readMainSheet_(name);
+    SB_rpc_("ws_replace", { p_table: name, p_filter_col: null, p_filter_vals: null, p_rows: data.rows });
+    log.push("Supabase: ตาราง " + name + " พร้อม (" + SB_remoteChecksum_(name).n + " แถว)");
   } catch (e) {
     log.push("ส่งไป Supabase ไม่สำเร็จ (ชีตปลอดภัย): " + e.message);
   }

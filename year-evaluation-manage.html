@@ -30,7 +30,7 @@
           <h1 class="text-lg font-bold text-wsecondary">
             <i class="fa-solid fa-star text-wprimary mr-2"></i>คุณลักษณะอันพึงประสงค์ / อ่าน คิดวิเคราะห์ และเขียน
           </h1>
-          <p class="text-xs text-gray-500 mt-1">บันทึกผลสรุปรายปี <span id="yearLabel"></span></p>
+          <p class="text-xs text-gray-500 mt-1">บันทึกผลสรุปรายปี (รวมกิจกรรมพัฒนาผู้เรียน) <span id="yearLabel"></span></p>
         </div>
         <div class="flex flex-wrap items-end gap-3">
           <div>
@@ -45,6 +45,10 @@
                   class="flex items-center gap-2 bg-white border border-wprimary text-wprimary hover:bg-wprimary-light text-sm font-medium px-4 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed">
             <i class="fa-solid fa-paste"></i>วางจาก Excel
           </button>
+          <button id="passAllBtn" type="button" disabled
+                  class="flex items-center gap-2 bg-white border border-wprimary text-wprimary hover:bg-wprimary-light text-sm font-medium px-4 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <i class="fa-solid fa-check-double"></i>กิจกรรม ผ ทุกคน
+          </button>
           <button id="saveBtn" type="button" disabled
                   class="flex items-center gap-2 bg-wprimary hover:bg-wprimary-dark text-white text-sm font-medium px-4 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed">
             <i class="fa-solid fa-floppy-disk"></i>บันทึก
@@ -53,7 +57,7 @@
       </div>
 
       <div class="bg-wprimary-light/40 border border-wprimary/20 rounded-lg p-3 text-xs text-gray-600 space-y-1 mb-4">
-        <p><i class="fa-solid fa-circle-info text-wprimary mr-1"></i>ค่าที่ใช้ได้: 3 = ดีเยี่ยม, 2 = ดี, 1 = ผ่าน, 0 = ไม่ผ่าน (พิมพ์เป็นคำก็ได้)</p>
+        <p><i class="fa-solid fa-circle-info text-wprimary mr-1"></i>ค่าที่ใช้ได้: 3 = ดีเยี่ยม, 2 = ดี, 1 = ผ่าน, 0 = ไม่ผ่าน (พิมพ์เป็นคำก็ได้) ส่วนกิจกรรมพัฒนาผู้เรียนกดเลือก ผ / มผ (กดซ้ำเพื่อเอาออก)</p>
         <p>"วางจาก Excel" จับคู่ด้วยเลขประจำตัว วางได้ทั้งโรงเรียนในครั้งเดียว ช่องว่างในไฟล์จะไม่ทับผลเดิม</p>
       </div>
 
@@ -71,6 +75,7 @@
                 <th class="px-1 sm:px-3 py-2 text-left">ชื่อ - นามสกุล</th>
                 <th class="px-1 sm:px-3 py-2">คุณลักษณะ<br class="sm:hidden">อันพึงประสงค์</th>
                 <th class="px-1 sm:px-3 py-2">อ่าน คิดวิเคราะห์<br class="sm:hidden"> และเขียน</th>
+                <th class="px-1 sm:px-3 py-2">กิจกรรม<br class="sm:hidden">พัฒนาผู้เรียน</th>
               </tr>
             </thead>
             <tbody id="gridBody"></tbody>

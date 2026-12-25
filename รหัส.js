@@ -2559,9 +2559,10 @@ function handleAddCurriculumSubjectsBulk(body) {
 // - ชั้น ป.1-ป.6 เท่านั้น ไม่แตะชีตคะแนน/ผลการเรียนใดๆ
 // =====================================================================
 const YEVAL_SHEET = "YearEvaluations";
-const YEVAL_HEADERS = ["EvaluationID", "StudentID", "AcademicYearID", "GradeLevel", "Characteristics", "ReadThinkWrite", "RecordedBy", "RecordedAt"];
-const YEVAL_FIELDS = { characteristics: "Characteristics", readThink: "ReadThinkWrite" };
+const YEVAL_HEADERS = ["EvaluationID", "StudentID", "AcademicYearID", "GradeLevel", "Characteristics", "ReadThinkWrite", "RecordedBy", "RecordedAt", "Activity"];
+const YEVAL_FIELDS = { characteristics: "Characteristics", readThink: "ReadThinkWrite", activity: "Activity" };
 const YEVAL_VALUES = ["0", "1", "2", "3"];
+const YEVAL_ACTIVITY_VALUES = ["ผ", "มผ"]; // กิจกรรมพัฒนาผู้เรียนภาพรวม
 
 // นักเรียนที่กำลังศึกษาในห้อง ป.1-ป.6 ของปีปัจจุบัน พร้อมผลของปีนั้น (classFilter = เลือกเฉพาะห้องที่ต้องการ)
 function yevalPageData_(classFilter) {
@@ -2597,6 +2598,7 @@ function yevalPageData_(classFilter) {
       fullName: String(s.PrefixName || "") + String(s.FirstName || "") + " " + String(s.LastName || ""),
       characteristics: text(r.Characteristics),
       readThink: text(r.ReadThinkWrite),
+      activity: text(r.Activity),
     });
   });
   students.sort(
@@ -2620,7 +2622,7 @@ function handleGetHomeroomEvaluationData(body) {
   };
 }
 
-/** body = { academicYearId, entries: [{ studentId, characteristics?, readThink? }] } */
+/** body = { academicYearId, entries: [{ studentId, characteristics?, readThink?, activity? }] } */
 function handleSaveYearEvaluations(body) {
   const info = curriculumYearInfo_(body.academicYearId);
   if (!info.year || !info.isCurrent) {
@@ -2659,12 +2661,13 @@ function handleSaveYearEvaluations(body) {
       Object.keys(YEVAL_FIELDS).forEach((f) => {
         if (en[f] === undefined || en[f] === null) return;
         const v = String(en[f]).trim();
-        if (v !== "" && YEVAL_VALUES.indexOf(v) === -1) {
-          errors.push(sid + ": ค่าต้องเป็น 0-3");
+        const allowed = f === "activity" ? YEVAL_ACTIVITY_VALUES : YEVAL_VALUES;
+        if (v !== "" && allowed.indexOf(v) === -1) {
+          errors.push(sid + (f === "activity" ? ": กิจกรรมต้องเป็น ผ หรือ มผ" : ": ค่าต้องเป็น 0-3"));
           return;
         }
         if (!plan[sid]) plan[sid] = {};
-        plan[sid][YEVAL_FIELDS[f]] = v === "" ? "" : Number(v);
+        plan[sid][YEVAL_FIELDS[f]] = v === "" || f === "activity" ? v : Number(v);
       });
     });
     if (errors.length) {
@@ -2678,7 +2681,9 @@ function handleSaveYearEvaluations(body) {
     const col = {};
     YEVAL_HEADERS.forEach((h) => {
       col[h] = headers.indexOf(h);
-      if (col[h] === -1) throw new Error("ชีต " + YEVAL_SHEET + " ไม่มีคอลัมน์ " + h);
+      // Activity เพิ่มภายหลัง: บังคับต้องมีเฉพาะเมื่อมีการบันทึกกิจกรรม
+      const needed = h !== "Activity" || Object.keys(plan).some((sid) => plan[sid].Activity !== undefined);
+      if (col[h] === -1 && needed) throw new Error("ชีต " + YEVAL_SHEET + " ไม่มีคอลัมน์ " + h + " กรุณาแจ้งผู้ดูแลระบบ");
     });
     const width = headers.length;
     const rowById = {};
@@ -4961,14 +4966,15 @@ function fillPt06Sheet(sheet, student, enrollment, cls, academicYear, printed, m
   ]);
   sheet.getRange(36 + rowOffset, 5).setValue(printed.gpa !== null ? printed.gpa : "-");
 
-  // E37 (คุณลักษณะอันพึงประสงค์) / E38 (อ่านคิดวิเคราะห์เขียน) จากชีต YearEvaluations ของปีเดียวกับรายงาน (25 ธ.ค. 2569)
-  // ยังไม่มีผล = ไม่เขียนทับค่าในเทมเพลต; E39 (กิจกรรมพัฒนาผู้เรียนภาพรวม) ยังไม่มีแหล่งข้อมูล
+  // E37 (คุณลักษณะอันพึงประสงค์) / E38 (อ่านคิดวิเคราะห์เขียน) / E39 (กิจกรรมพัฒนาผู้เรียนภาพรวม) จากชีต YearEvaluations ของปีเดียวกับรายงาน (25 ธ.ค. 2569)
+  // ยังไม่มีผล = ไม่เขียนทับค่าในเทมเพลต
   const yeval = pt06YearEvaluation_(academicYear.AcademicYearID, student.StudentID);
   if (yeval.characteristics) sheet.getRange(37 + rowOffset, 5).setValue(yeval.characteristics);
   if (yeval.readThink) sheet.getRange(38 + rowOffset, 5).setValue(yeval.readThink);
+  if (yeval.activity) sheet.getRange(39 + rowOffset, 5).setValue(yeval.activity);
 }
 
-// ผลคุณลักษณะฯ/อ่านคิดเขียนสำหรับ ปถ.06 — อ่านชีตครั้งเดียวต่อการรัน (ออกทั้งห้องไม่อ่านซ้ำต่อคน)
+// ผลคุณลักษณะฯ/อ่านคิดเขียน/กิจกรรมสำหรับ ปถ.06 — อ่านชีตครั้งเดียวต่อการรัน (ออกทั้งห้องไม่อ่านซ้ำต่อคน)
 // อ่านไม่ได้ (เช่น ยังไม่สร้างชีต) = เว้นว่าง ไม่ให้การออกรายงานล้ม
 let PT06_YEVAL_MAP = null;
 function pt06YearEvaluation_(academicYearId, studentId) {
@@ -4980,6 +4986,7 @@ function pt06YearEvaluation_(academicYearId, studentId) {
         PT06_YEVAL_MAP[r.AcademicYearID + "|" + r.StudentID] = {
           characteristics: words[String(r.Characteristics)] || "",
           readThink: words[String(r.ReadThinkWrite)] || "",
+          activity: YEVAL_ACTIVITY_VALUES.indexOf(String(r.Activity)) !== -1 ? String(r.Activity) : "",
         };
       });
     } catch (err) {
