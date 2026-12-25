@@ -56,6 +56,10 @@ const ACTION_ROLES = {
   clearCurriculumYear: ["REGISTRAR"],
   getHistoricalEntryPageData: ["REGISTRAR"],
   saveHistoricalResults: ["REGISTRAR"],
+  // คุณลักษณะอันพึงประสงค์ + อ่าน คิดวิเคราะห์ เขียน (รายปี): นายทะเบียนบันทึก ครูประจำชั้นดูเฉพาะห้องตนเอง — 25 ธ.ค. 2569
+  getYearEvaluationPageData: ["REGISTRAR"],
+  saveYearEvaluations: ["REGISTRAR"],
+  getHomeroomEvaluationData: ["HOMEROOM_TEACHER"],
   getHistoricalStudentPageData: ["REGISTRAR"],
   getPt01PageData: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   generatePt01Report: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
@@ -352,6 +356,15 @@ function doPost(e) {
         break;
       case "saveHistoricalResults":
         result = handleSaveHistoricalResults(body);
+        break;
+      case "getYearEvaluationPageData":
+        result = handleGetYearEvaluationPageData(body);
+        break;
+      case "saveYearEvaluations":
+        result = handleSaveYearEvaluations(body);
+        break;
+      case "getHomeroomEvaluationData":
+        result = handleGetHomeroomEvaluationData(body);
         break;
       case "getHistoricalStudentPageData":
         result = handleGetHistoricalStudentPageData(body);
@@ -2534,6 +2547,187 @@ function handleAddCurriculumSubjectsBulk(body) {
         ? `นำเข้าสำเร็จ ${items.length} รายวิชา` + (skipped.length > 0 ? ` (ข้าม ${skipped.length} รายการ: ${skipped.join(", ")})` : "")
         : `ไม่สามารถนำเข้ารายวิชาใดได้เลย: ${skipped.join(", ")}`;
     return { status: items.length > 0 ? "success" : "error", message: message, data: { addedCount: items.length, skipped: skipped } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// =====================================================================
+// คุณลักษณะอันพึงประสงค์ + การอ่าน คิดวิเคราะห์ และเขียน (ชีต YearEvaluations) — 25 ธ.ค. 2569
+// - ผลสรุปรายปี 1 แถว/นักเรียน/ปี ค่า 3 ดีเยี่ยม, 2 ดี, 1 ผ่าน, 0 ไม่ผ่าน
+// - บันทึกเฉพาะปีการศึกษาปัจจุบัน; หน้าเว็บส่งมาเฉพาะช่องที่เปลี่ยน (ไม่ส่ง = ไม่แตะ, ส่งค่าว่าง = ลบค่านั้น)
+// - ชั้น ป.1-ป.6 เท่านั้น ไม่แตะชีตคะแนน/ผลการเรียนใดๆ
+// =====================================================================
+const YEVAL_SHEET = "YearEvaluations";
+const YEVAL_HEADERS = ["EvaluationID", "StudentID", "AcademicYearID", "GradeLevel", "Characteristics", "ReadThinkWrite", "RecordedBy", "RecordedAt"];
+const YEVAL_FIELDS = { characteristics: "Characteristics", readThink: "ReadThinkWrite" };
+const YEVAL_VALUES = ["0", "1", "2", "3"];
+
+// นักเรียนที่กำลังศึกษาในห้อง ป.1-ป.6 ของปีปัจจุบัน พร้อมผลของปีนั้น (classFilter = เลือกเฉพาะห้องที่ต้องการ)
+function yevalPageData_(classFilter) {
+  const info = curriculumYearInfo_("");
+  const yearId = String(info.currentYearId);
+  const year = info.years.find((y) => String(y.AcademicYearID) === yearId);
+  const classById = {};
+  getCachedSheetData("Classes", 60).forEach((c) => {
+    if (String(c.AcademicYearID) !== yearId || isNaN(histGradeNumber_(c.GradeLevel))) return;
+    if (classFilter && !classFilter(c)) return;
+    classById[String(c.ClassID)] = c;
+  });
+  const studentById = {};
+  getSheetData("Students").forEach((s) => (studentById[String(s.StudentID)] = s));
+  const results = {};
+  getSheetData(YEVAL_SHEET).forEach((r) => {
+    if (String(r.AcademicYearID) !== yearId) return;
+    results[String(r.StudentID)] = r;
+  });
+  const students = [];
+  getActiveEnrollments().forEach((e) => {
+    const c = classById[String(e.ClassID)];
+    if (!c) return;
+    const s = studentById[String(e.StudentID)] || {};
+    const r = results[String(e.StudentID)] || {};
+    const text = (v) => (v === undefined || v === null ? "" : String(v));
+    students.push({
+      studentId: String(e.StudentID),
+      gradeLevel: String(c.GradeLevel).trim(),
+      classLabel: String(c.GradeLevel).trim() + "/" + String(c.RoomNumber),
+      roomNumber: String(c.RoomNumber),
+      studentNumber: String(e.StudentNumber),
+      fullName: String(s.PrefixName || "") + String(s.FirstName || "") + " " + String(s.LastName || ""),
+      characteristics: text(r.Characteristics),
+      readThink: text(r.ReadThinkWrite),
+    });
+  });
+  students.sort(
+    (a, b) =>
+      histGradeNumber_(a.gradeLevel) - histGradeNumber_(b.gradeLevel) ||
+      a.roomNumber.localeCompare(b.roomNumber, "th", { numeric: true }) ||
+      (Number(a.studentNumber) || 0) - (Number(b.studentNumber) || 0)
+  );
+  return { academicYearId: yearId, year: year ? String(year.Year) : "", students: students };
+}
+
+function handleGetYearEvaluationPageData() {
+  return { status: "success", data: yevalPageData_(null) };
+}
+
+function handleGetHomeroomEvaluationData(body) {
+  const userId = String(body.userId);
+  return {
+    status: "success",
+    data: yevalPageData_((c) => String(c.HomeroomTeacherUserID) === userId || String(c.HomeroomTeacherUserID2) === userId),
+  };
+}
+
+/** body = { academicYearId, entries: [{ studentId, characteristics?, readThink? }] } */
+function handleSaveYearEvaluations(body) {
+  const info = curriculumYearInfo_(body.academicYearId);
+  if (!info.year || !info.isCurrent) {
+    return { status: "error", message: "บันทึกได้เฉพาะปีการศึกษาปัจจุบัน กรุณาโหลดหน้าใหม่" };
+  }
+  const entries = Array.isArray(body.entries) ? body.entries : [];
+  if (entries.length === 0) return { status: "error", message: "ไม่มีข้อมูลที่เปลี่ยนแปลง" };
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  }
+  try {
+    const yearKey = String(info.year.AcademicYearID).trim();
+    const gradeByClass = {};
+    getCachedSheetData("Classes", 60).forEach((c) => {
+      if (String(c.AcademicYearID) === yearKey && !isNaN(histGradeNumber_(c.GradeLevel))) gradeByClass[String(c.ClassID)] = String(c.GradeLevel).trim();
+    });
+    const gradeByStudent = {};
+    getActiveEnrollments().forEach((e) => {
+      const g = gradeByClass[String(e.ClassID)];
+      if (g) gradeByStudent[String(e.StudentID)] = g;
+    });
+    const rawId = {};
+    getSheetData("Students").forEach((s) => (rawId[String(s.StudentID)] = s.StudentID));
+
+    // ตรวจทุกค่าก่อน (ผิดแม้ช่องเดียว = ไม่บันทึกอะไรเลย)
+    const errors = [];
+    const plan = {};
+    entries.forEach((en) => {
+      const sid = String(en.studentId || "").trim();
+      if (!gradeByStudent[sid]) {
+        errors.push(sid + ": ไม่ใช่นักเรียน ป.1-ป.6 ที่กำลังศึกษาในปีนี้");
+        return;
+      }
+      Object.keys(YEVAL_FIELDS).forEach((f) => {
+        if (en[f] === undefined || en[f] === null) return;
+        const v = String(en[f]).trim();
+        if (v !== "" && YEVAL_VALUES.indexOf(v) === -1) {
+          errors.push(sid + ": ค่าต้องเป็น 0-3");
+          return;
+        }
+        if (!plan[sid]) plan[sid] = {};
+        plan[sid][YEVAL_FIELDS[f]] = v === "" ? "" : Number(v);
+      });
+    });
+    if (errors.length) {
+      return { status: "error", message: "พบข้อมูลไม่ถูกต้อง " + errors.length + " รายการ (ยังไม่ได้บันทึก): " + errors.slice(0, 5).join(", ") };
+    }
+
+    const sheet = SS.getSheetByName(YEVAL_SHEET);
+    if (!sheet) return { status: "error", message: "ยังไม่ได้สร้างชีต " + YEVAL_SHEET + " กรุณาแจ้งผู้ดูแลระบบ" };
+    const values = sheet.getDataRange().getValues();
+    const headers = values[0].map((h) => String(h).trim());
+    const col = {};
+    YEVAL_HEADERS.forEach((h) => {
+      col[h] = headers.indexOf(h);
+      if (col[h] === -1) throw new Error("ชีต " + YEVAL_SHEET + " ไม่มีคอลัมน์ " + h);
+    });
+    const width = headers.length;
+    const rowById = {};
+    for (let i = 1; i < values.length; i++) {
+      const id = String(values[i][col.EvaluationID]).trim();
+      if (id) rowById[id] = i;
+    }
+
+    const now = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
+    const updatedIdx = [];
+    const appendRows = [];
+    Object.keys(plan).forEach((sid) => {
+      const id = yearKey + "-" + sid;
+      const changes = plan[sid];
+      const idx = rowById[id];
+      if (idx !== undefined) {
+        const row = values[idx];
+        const diff = Object.keys(changes).filter((h) => String(row[col[h]]) !== String(changes[h]));
+        if (!diff.length) return;
+        diff.forEach((h) => (row[col[h]] = changes[h]));
+        row[col.GradeLevel] = gradeByStudent[sid];
+        row[col.RecordedBy] = body.userId || "";
+        row[col.RecordedAt] = now;
+        updatedIdx.push(idx);
+        return;
+      }
+      if (Object.keys(changes).every((h) => changes[h] === "")) return;
+      const row = new Array(width).fill("");
+      row[col.EvaluationID] = id;
+      row[col.StudentID] = rawId[sid];
+      row[col.AcademicYearID] = info.year.AcademicYearID;
+      row[col.GradeLevel] = gradeByStudent[sid];
+      Object.keys(changes).forEach((h) => (row[col[h]] = changes[h]));
+      row[col.RecordedBy] = body.userId || "";
+      row[col.RecordedAt] = now;
+      appendRows.push(row);
+    });
+
+    if (updatedIdx.length) {
+      const lo = Math.min.apply(null, updatedIdx);
+      const hi = Math.max.apply(null, updatedIdx);
+      sheet.getRange(lo + 1, 1, hi - lo + 1, width).setValues(values.slice(lo, hi + 1));
+    }
+    if (appendRows.length) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, appendRows.length, width).setValues(appendRows);
+    }
+    if (updatedIdx.length || appendRows.length) invalidateSheetCache(YEVAL_SHEET);
+    const total = updatedIdx.length + appendRows.length;
+    return { status: "success", message: "บันทึกผลการประเมินแล้ว " + total + " คน", data: { saved: total } };
   } finally {
     lock.releaseLock();
   }

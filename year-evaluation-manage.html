@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
+<title>บันทึกคุณลักษณะและอ่านคิดเขียน - W-Score</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="assets/js/theme.config.js"></script>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body class="font-sans bg-gray-50" data-mode="edit">
+
+  <div id="app-header"></div>
+  <div id="app-sidebar"></div>
+
+  <main class="pt-16 lg:pl-64 min-h-screen transition-all">
+    <div class="p-4 sm:p-6">
+
+      <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3 mb-4">
+        <div>
+          <h1 class="text-lg font-bold text-wsecondary">
+            <i class="fa-solid fa-star text-wprimary mr-2"></i>คุณลักษณะอันพึงประสงค์ / อ่าน คิดวิเคราะห์ และเขียน
+          </h1>
+          <p class="text-xs text-gray-500 mt-1">บันทึกผลสรุปรายปี <span id="yearLabel"></span></p>
+        </div>
+        <div class="flex flex-wrap items-end gap-3">
+          <div>
+            <label for="gradeFilter" class="block text-xs text-gray-500 mb-1">ระดับชั้น</label>
+            <select id="gradeFilter" class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
+          </div>
+          <div>
+            <label for="roomFilter" class="block text-xs text-gray-500 mb-1">ห้อง</label>
+            <select id="roomFilter" class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
+          </div>
+          <button id="pasteBtn" type="button" disabled
+                  class="flex items-center gap-2 bg-white border border-wprimary text-wprimary hover:bg-wprimary-light text-sm font-medium px-4 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <i class="fa-solid fa-paste"></i>วางจาก Excel
+          </button>
+          <button id="saveBtn" type="button" disabled
+                  class="flex items-center gap-2 bg-wprimary hover:bg-wprimary-dark text-white text-sm font-medium px-4 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <i class="fa-solid fa-floppy-disk"></i>บันทึก
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-wprimary-light/40 border border-wprimary/20 rounded-lg p-3 text-xs text-gray-600 space-y-1 mb-4">
+        <p><i class="fa-solid fa-circle-info text-wprimary mr-1"></i>ค่าที่ใช้ได้: 3 = ดีเยี่ยม, 2 = ดี, 1 = ผ่าน, 0 = ไม่ผ่าน (พิมพ์เป็นคำก็ได้)</p>
+        <p>"วางจาก Excel" จับคู่ด้วยเลขประจำตัว วางได้ทั้งโรงเรียนในครั้งเดียว ช่องว่างในไฟล์จะไม่ทับผลเดิม</p>
+      </div>
+
+      <div id="statusBar" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500 mb-2"></div>
+
+      <div id="emptyPanel" class="hidden bg-white rounded-xl shadow p-6 text-center text-sm text-gray-500"></div>
+
+      <div id="gridCard" class="hidden bg-white rounded-xl shadow overflow-hidden">
+        <div class="overflow-auto max-h-[70vh]">
+          <table class="w-full text-sm border-collapse">
+            <thead class="bg-gray-50 text-gray-600 text-xs sticky top-0 z-20">
+              <tr class="border-b border-gray-200">
+                <th class="px-1 sm:px-3 py-2">ห้อง/ที่</th>
+                <th class="px-3 py-2 hidden sm:table-cell">เลขประจำตัว</th>
+                <th class="px-1 sm:px-3 py-2 text-left">ชื่อ - นามสกุล</th>
+                <th class="px-1 sm:px-3 py-2">คุณลักษณะ<br class="sm:hidden">อันพึงประสงค์</th>
+                <th class="px-1 sm:px-3 py-2">อ่าน คิดวิเคราะห์<br class="sm:hidden"> และเขียน</th>
+              </tr>
+            </thead>
+            <tbody id="gridBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+<script src="assets/js/api.config.js"></script>
+<script src="assets/js/menu.config.js"></script>
+<script src="assets/js/layout.js"></script>
+<script src="assets/js/year-evaluation.js"></script>
+</body>
+</html>

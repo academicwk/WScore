@@ -359,3 +359,40 @@ function Pt01_1_CreateLog() {
     lock.releaseLock();
   }
 }
+
+// =====================================================================
+// คุณลักษณะฯ + อ่าน คิดวิเคราะห์ เขียน (25 ธ.ค. 2569): สร้างชีตว่าง "YearEvaluations"
+//   YearEval_1_Create   สร้างชีต + หัวคอลัมน์ (ถ้ามีอยู่แล้วจะหยุด ไม่เขียนทับ) + ส่งตารางว่างไป Supabase
+//   ไม่แตะชีตอื่นใด
+// =====================================================================
+function YearEval_1_Create() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const name = "YearEvaluations";
+  const headers = ["EvaluationID", "StudentID", "AcademicYearID", "GradeLevel", "Characteristics", "ReadThinkWrite", "RecordedBy", "RecordedAt"];
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("ระบบกำลังบันทึกข้อมูลอื่นอยู่ กรุณาลองใหม่อีกครั้ง");
+  const log = [];
+  try {
+    if (ss.getSheetByName(name)) throw new Error("มีชีต " + name + " อยู่แล้ว — หยุด ไม่เขียนทับ");
+    const sheet = ss.insertSheet(name, ss.getNumSheets());
+    sheet.getRange(1, 1, sheet.getMaxRows(), 1).setNumberFormat("@"); // EvaluationID เป็นข้อความเสมอ
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight("bold");
+    sheet.setFrozenRows(1);
+    SpreadsheetApp.flush();
+    const back = sheet.getRange(1, 1, 1, headers.length).getValues()[0].map(String);
+    if (back.join("|") !== headers.join("|")) throw new Error("ตรวจหัวคอลัมน์ไม่ตรง — ให้แจ้ง Claude");
+    log.push("สร้างชีต " + name + " แล้ว (" + headers.length + " คอลัมน์, ยังไม่มีข้อมูล)");
+  } finally {
+    lock.releaseLock();
+  }
+  try {
+    const data = SB_readMainSheet_(name);
+    SB_rpc_("ws_replace", { p_table: name, p_filter_col: null, p_filter_vals: null, p_rows: data.rows });
+    const remote = SB_remoteChecksum_(name);
+    log.push("Supabase: ตาราง " + name + " พร้อม (" + remote.n + " แถว)");
+  } catch (e) {
+    log.push("ส่งไป Supabase ไม่สำเร็จ (ชีตปลอดภัย): " + e.message);
+  }
+  Logger.log(log.join("\n"));
+  return log;
+}

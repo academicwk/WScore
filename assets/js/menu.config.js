@@ -139,20 +139,12 @@ const MENU_CONFIG = [
     href: "activity-results-manage.html",
   },
   {
-    // ยังไม่ได้สร้างหน้านี้ (จะทำในอนาคต) — 27 ก.ย. 2569
-    roles: ["REGISTRAR"],
-    group: "บันทึกผลการประเมิน",
-    icon: "fa-pen-nib",
-    label: "การอ่าน คิดวิเคราะห์และเขียน",
-    href: "reading-analysis-manage.html",
-  },
-  {
-    // ยังไม่ได้สร้างหน้านี้ (จะทำในอนาคต) — 27 ก.ย. 2569
+    // รวมเมนู "การอ่านฯ" กับ "คุณลักษณะฯ" เป็นหน้าเดียว (25 ธ.ค. 2569)
     roles: ["REGISTRAR"],
     group: "บันทึกผลการประเมิน",
     icon: "fa-star",
-    label: "คุณลักษณะอันพึงประสงค์",
-    href: "desirable-characteristics-manage.html",
+    label: "คุณลักษณะ/อ่านคิดวิเคราะห์เขียน",
+    href: "year-evaluation-manage.html",
   },
   {
     // ผลการเรียนย้อนหลัง (19 ธ.ค. 2569)

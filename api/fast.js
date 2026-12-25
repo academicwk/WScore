@@ -31,6 +31,8 @@ const DEFAULT_TABLES = {
   "getHistoricalStudentPageData|": ["CurriculumYears", "HistoricalResults"], // ผลย้อนหลังรายคน (19 ธ.ค. 2569)
   "getEnrollmentStats|": [], // สถิติจำนวนนักเรียนในห้อง (20 ธ.ค. 2569) ใช้ตารางพื้นฐาน
   "getPt01PageData|": ["CurriculumYears", "HistoricalResults", "TeachingAssignments"], // ออก ปถ.01 (20 ธ.ค. 2569)
+  "getYearEvaluationPageData|": ["YearEvaluations"], // คุณลักษณะฯ/อ่านคิดเขียน (25 ธ.ค. 2569)
+  "getHomeroomEvaluationData|": ["YearEvaluations"],
 };
 
 function cfg() {
