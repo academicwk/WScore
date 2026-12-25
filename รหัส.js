@@ -2622,6 +2622,65 @@ function handleGetHomeroomEvaluationData(body) {
   };
 }
 
+// ผลภาพรวม "ผ" -> เติม "ผ" ในรายกิจกรรม (ActivityResults) ของระดับชั้นนั้นเฉพาะที่ยังไม่มีแถว
+// ไม่แก้/ไม่ลบแถวเดิม (ที่ครูหรือนายทะเบียนบันทึก "มผ" ไว้ยังอยู่) — ผู้เรียกต้องถือ script lock อยู่แล้ว (25 ธ.ค. 2569)
+function yevalFillActivityResults_(studentIds, academicYearId, rawStudentId, userId) {
+  const sheet = SS.getSheetByName("ActivityResults");
+  if (!sheet) throw new Error("ไม่พบชีต ActivityResults");
+  const data = sheet.getDataRange().getValues();
+  const headers = data[0].map((h) => String(h).trim());
+  const col = {};
+  ["ActivityResultID", "AcademicYearID", "ClassID", "SubjectID", "StudentID", "Result", "RecordedBy", "RecordedAt"].forEach((h) => {
+    col[h] = headers.indexOf(h);
+    if (col[h] === -1) throw new Error("ชีต ActivityResults ไม่มีคอลัมน์ " + h);
+  });
+  const existing = {};
+  let maxNum = 0;
+  for (let i = 1; i < data.length; i++) {
+    existing[data[i][col.ClassID] + "|" + data[i][col.SubjectID] + "|" + data[i][col.StudentID]] = true;
+    const n = parseInt(String(data[i][col.ActivityResultID]).replace(/[^0-9]/g, ""), 10);
+    if (!isNaN(n) && n > maxNum) maxNum = n;
+  }
+  const classById = {};
+  getCachedSheetData("Classes", 60).forEach((c) => {
+    if (String(c.AcademicYearID) === String(academicYearId)) classById[String(c.ClassID)] = c;
+  });
+  const classOfStudent = {};
+  getActiveEnrollments().forEach((e) => {
+    const c = classById[String(e.ClassID)];
+    if (c && !isNaN(histGradeNumber_(c.GradeLevel))) classOfStudent[String(e.StudentID)] = c;
+  });
+  const activities = getSheetData("Subjects").filter((s) => s.SubjectType === "กิจกรรมพัฒนาผู้เรียน");
+  const now = new Date();
+  const rows = [];
+  studentIds.forEach((sid) => {
+    const cls = classOfStudent[sid];
+    if (!cls) return;
+    activities.forEach((a) => {
+      if (String(a.GradeLevel) !== String(cls.GradeLevel)) return;
+      const key = cls.ClassID + "|" + a.SubjectID + "|" + rawStudentId[sid];
+      if (existing[key]) return;
+      existing[key] = true;
+      maxNum += 1;
+      const row = new Array(headers.length).fill("");
+      row[col.ActivityResultID] = "AR" + String(maxNum).padStart(6, "0");
+      row[col.AcademicYearID] = academicYearId;
+      row[col.ClassID] = cls.ClassID;
+      row[col.SubjectID] = a.SubjectID;
+      row[col.StudentID] = rawStudentId[sid];
+      row[col.Result] = "ผ";
+      row[col.RecordedBy] = "YearEval:" + (userId || "");
+      row[col.RecordedAt] = now;
+      rows.push(row);
+    });
+  });
+  if (rows.length) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, headers.length).setValues(rows);
+    invalidateSheetCache("ActivityResults");
+  }
+  return rows.length;
+}
+
 /** body = { academicYearId, entries: [{ studentId, characteristics?, readThink?, activity? }] } */
 function handleSaveYearEvaluations(body) {
   const info = curriculumYearInfo_(body.academicYearId);
@@ -2722,6 +2781,10 @@ function handleSaveYearEvaluations(body) {
       appendRows.push(row);
     });
 
+    // เขียนรายกิจกรรมก่อน: ถ้าล้มกลางทาง กดบันทึกซ้ำได้ (เติมเฉพาะที่ยังว่าง)
+    const passed = Object.keys(plan).filter((sid) => plan[sid].Activity === "ผ");
+    const activityAdded = passed.length ? yevalFillActivityResults_(passed, info.year.AcademicYearID, rawId, body.userId) : 0;
+
     if (updatedIdx.length) {
       const lo = Math.min.apply(null, updatedIdx);
       const hi = Math.max.apply(null, updatedIdx);
@@ -2732,7 +2795,11 @@ function handleSaveYearEvaluations(body) {
     }
     if (updatedIdx.length || appendRows.length) invalidateSheetCache(YEVAL_SHEET);
     const total = updatedIdx.length + appendRows.length;
-    return { status: "success", message: "บันทึกผลการประเมินแล้ว " + total + " คน", data: { saved: total } };
+    return {
+      status: "success",
+      message: "บันทึกผลการประเมินแล้ว " + total + " คน" + (activityAdded ? " (เติม ผ รายกิจกรรม " + activityAdded + " รายการ)" : ""),
+      data: { saved: total, activityAdded: activityAdded },
+    };
   } finally {
     lock.releaseLock();
   }

@@ -262,10 +262,16 @@
     const entries = changedEntries();
     if (!entries.length) return;
     const cleared = entries.filter((e) => FIELDS.some((f) => e[f] === "")).length;
+    const passCount = entries.filter((e) => e.activity === "ผ").length;
+    const unpassCount = data.students.filter((s, i) => s.activity === "ผ" && values[i].activity !== "ผ").length;
+    const notes =
+      (passCount ? `\nกิจกรรม "ผ" ${passCount} คน: ระบบจะเติม "ผ" ในรายกิจกรรมที่ยังไม่มีผลด้วย` : "") +
+      (unpassCount ? `\nมี ${unpassCount} คนเปลี่ยนจาก "ผ": ผลรายกิจกรรมจะไม่เปลี่ยน ให้แก้ที่หน้ากิจกรรมพัฒนาผู้เรียน` : "");
     const ok = await Swal.fire({
       icon: "question",
       title: "ยืนยันการบันทึก",
-      text: `บันทึกผลปีการศึกษา ${data.year} ของนักเรียน ${entries.length} คน` + (cleared ? ` (มีการลบผลเดิม ${cleared} คน)` : ""),
+      text: `บันทึกผลปีการศึกษา ${data.year} ของนักเรียน ${entries.length} คน` + (cleared ? ` (มีการลบผลเดิม ${cleared} คน)` : "") + notes,
+      customClass: { htmlContainer: "whitespace-pre-line" },
       showCancelButton: true,
       confirmButtonText: "บันทึก",
       cancelButtonText: "ยกเลิก",
