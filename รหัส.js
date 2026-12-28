@@ -60,6 +60,11 @@ const ACTION_ROLES = {
   getYearEvaluationPageData: ["REGISTRAR"],
   saveYearEvaluations: ["REGISTRAR"],
   getHomeroomEvaluationData: ["HOMEROOM_TEACHER"],
+  // ตรวจสอบข้อมูลนักเรียน: ครูประจำชั้นตรวจ/ขอแก้เฉพาะห้องตนเอง นายทะเบียนอนุมัติ — 28 ธ.ค. 2569
+  getStudentCheckPageData: ["HOMEROOM_TEACHER"],
+  saveStudentCheck: ["HOMEROOM_TEACHER"],
+  getStudentDataRequests: ["REGISTRAR"],
+  reviewStudentDataRequests: ["REGISTRAR"],
   getHistoricalStudentPageData: ["REGISTRAR"],
   getPt01PageData: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   generatePt01Report: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
@@ -365,6 +370,18 @@ function doPost(e) {
         break;
       case "getHomeroomEvaluationData":
         result = handleGetHomeroomEvaluationData(body);
+        break;
+      case "getStudentCheckPageData":
+        result = handleGetStudentCheckPageData(body);
+        break;
+      case "saveStudentCheck":
+        result = handleSaveStudentCheck(body);
+        break;
+      case "getStudentDataRequests":
+        result = handleGetStudentDataRequests();
+        break;
+      case "reviewStudentDataRequests":
+        result = handleReviewStudentDataRequests(body);
         break;
       case "getHistoricalStudentPageData":
         result = handleGetHistoricalStudentPageData(body);
@@ -2547,6 +2564,426 @@ function handleAddCurriculumSubjectsBulk(body) {
         ? `นำเข้าสำเร็จ ${items.length} รายวิชา` + (skipped.length > 0 ? ` (ข้าม ${skipped.length} รายการ: ${skipped.join(", ")})` : "")
         : `ไม่สามารถนำเข้ารายวิชาใดได้เลย: ${skipped.join(", ")}`;
     return { status: items.length > 0 ? "success" : "error", message: message, data: { addedCount: items.length, skipped: skipped } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// =====================================================================
+// ตรวจสอบข้อมูลนักเรียน (28 ธ.ค. 2569)
+// - ครูประจำชั้นตรวจ 7 หัวข้อของนักเรียนห้องตนเอง (ทุกระดับชั้น) ตรวจใหม่ทุกปีการศึกษา
+// - "ถูกต้อง" = บันทึกสถานะ; "แก้ไข" = สร้างคำขอ ข้อมูลจริงในชีต Students เปลี่ยนเมื่อนายทะเบียนอนุมัติเท่านั้น
+// - ชีต StudentDataChecks = สถานะล่าสุด 1 แถว/นักเรียน/ปี, ชีต StudentDataRequests = คำขอทุกครั้งพร้อมค่าเดิม/ค่าใหม่/ผู้ทำ
+// =====================================================================
+const SDC_CHECK_SHEET = "StudentDataChecks";
+const SDC_REQUEST_SHEET = "StudentDataRequests";
+const SDC_FIELDS = {
+  firstName: { col: "FirstName", label: "ชื่อตัว" },
+  lastName: { col: "LastName", label: "ชื่อสกุล" },
+  birthDate: { col: "BirthDate", label: "วันเดือนปีเกิด" },
+  citizenId: { col: "CitizenID", label: "เลขประจำตัวประชาชน" },
+  fatherName: { col: "FatherName", label: "ชื่อสกุลบิดา" },
+  motherName: { col: "MotherName", label: "ชื่อสกุลมารดา" },
+  religion: { col: "Religion", label: "ศาสนา" },
+};
+const SDC_OK = "ถูกต้อง";
+const SDC_PENDING = "รออนุมัติ";
+const SDC_APPROVED = "อนุมัติ";
+const SDC_REJECTED = "ไม่อนุมัติ";
+const SDC_CANCELLED = "ยกเลิก";
+const SDC_NOT_READY = "ยังไม่ได้สร้างชีตของระบบตรวจสอบข้อมูลนักเรียน กรุณาแจ้งผู้ดูแลระบบ";
+
+// ค่าในชีต -> ข้อความ (วันที่เป็น yyyy-MM-dd)
+function sdcText_(v) {
+  if (v === undefined || v === null) return "";
+  if (v instanceof Date) return isNaN(v.getTime()) ? "" : Utilities.formatDate(v, "Asia/Bangkok", "yyyy-MM-dd");
+  return String(v).trim();
+}
+
+function sdcStudentValues_(student) {
+  const out = {};
+  Object.keys(SDC_FIELDS).forEach((f) => (out[f] = sdcText_(student[SDC_FIELDS[f].col])));
+  return out;
+}
+
+// ตรวจ/จัดรูปค่าที่ขอแก้ คืน { value } หรือ { error }
+function sdcNormalize_(field, raw) {
+  const label = SDC_FIELDS[field].label;
+  let v = String(raw === undefined || raw === null ? "" : raw).replace(/\s+/g, " ").trim();
+  if (!v) return { error: "กรุณากรอก" + label };
+  if (/[<>]/.test(v) || /^[=+@]/.test(v)) return { error: label + "มีอักขระที่ไม่อนุญาต" };
+  if (v.length > 120) return { error: label + "ยาวเกินไป" };
+  if (field === "birthDate") {
+    const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+    if (!d || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return { error: "วันเดือนปีเกิดไม่ถูกต้อง" };
+    const nowYear = new Date().getFullYear();
+    if (+m[1] < nowYear - 25 || +m[1] > nowYear) return { error: "ปีเกิดไม่อยู่ในช่วงของนักเรียน" };
+  }
+  if (field === "citizenId") {
+    v = v.replace(/[\s-]/g, "").toUpperCase();
+    // เลข 13 หลัก หรือรหัส G ตามด้วยเลข 12 หลัก (นักเรียนไม่มีเลขประจำตัวประชาชน)
+    if (!/^(\d{13}|G\d{12})$/.test(v)) return { error: "เลขประจำตัวประชาชนต้องมี 13 หลัก" };
+  }
+  if ((field === "firstName" || field === "lastName") && /^(เด็กชาย|เด็กหญิง|ด\.ช\.|ด\.ญ\.|นางสาว|น\.ส\.)/.test(v)) {
+    return { error: label + "ไม่ต้องใส่คำนำหน้า" };
+  }
+  return { value: v };
+}
+
+// ห้องของปีปัจจุบันที่ครูคนนี้เป็นครูประจำชั้น { ClassID: แถวห้อง }
+function sdcHomeroomClasses_(userId, yearId) {
+  const out = {};
+  getCachedSheetData("Classes", 60).forEach((c) => {
+    if (String(c.AcademicYearID) !== yearId) return;
+    if (String(c.HomeroomTeacherUserID) === userId || String(c.HomeroomTeacherUserID2) === userId) out[String(c.ClassID)] = c;
+  });
+  return out;
+}
+
+// ข้อมูล 1 คนสำหรับหน้าครู: ค่าปัจจุบัน + สถานะรายหัวข้อ + คำขอล่าสุดของหัวข้อที่รออนุมัติ/ไม่อนุมัติ
+function sdcRecord_(student, checkRow, requestByField) {
+  const status = {};
+  const requests = {};
+  Object.keys(SDC_FIELDS).forEach((f) => {
+    status[f] = checkRow ? sdcText_(checkRow[SDC_FIELDS[f].col]) : "";
+    const r = requestByField ? requestByField[f] : null;
+    if (r && (status[f] === SDC_PENDING || status[f] === SDC_REJECTED)) {
+      requests[f] = { newValue: sdcText_(r.NewValue), note: sdcText_(r.Note) };
+    }
+  });
+  return { values: sdcStudentValues_(student), status: status, requests: requests };
+}
+
+/** หน้าครูประจำชั้น (อ่านอย่างเดียว) */
+function handleGetStudentCheckPageData(body) {
+  const info = curriculumYearInfo_("");
+  const yearId = String(info.currentYearId);
+  const year = info.years.find((y) => String(y.AcademicYearID) === yearId);
+  const classById = sdcHomeroomClasses_(String(body.userId), yearId);
+  if (!SS.getSheetByName(SDC_CHECK_SHEET) || !SS.getSheetByName(SDC_REQUEST_SHEET)) return { status: "error", message: SDC_NOT_READY };
+
+  const studentById = {};
+  getSheetData("Students").forEach((s) => (studentById[String(s.StudentID).trim()] = s));
+  const checkById = {};
+  getSheetData(SDC_CHECK_SHEET).forEach((r) => {
+    if (String(r.AcademicYearID) === yearId) checkById[String(r.StudentID)] = r;
+  });
+  const requestById = {};
+  getSheetData(SDC_REQUEST_SHEET).forEach((r) => {
+    if (String(r.AcademicYearID) !== yearId) return;
+    const sid = String(r.StudentID);
+    if (!requestById[sid]) requestById[sid] = {};
+    requestById[sid][r.Field] = r; // แถวหลังสุด = ล่าสุด
+  });
+
+  const students = [];
+  getActiveEnrollments().forEach((e) => {
+    const c = classById[String(e.ClassID)];
+    const sid = String(e.StudentID).trim();
+    const s = studentById[sid];
+    if (!c || !s) return;
+    const rec = sdcRecord_(s, checkById[sid], requestById[sid]);
+    students.push({
+      studentId: sid,
+      classId: String(c.ClassID),
+      classLabel: String(c.GradeLevel).trim() + "/" + String(c.RoomNumber),
+      studentNumber: String(e.StudentNumber),
+      prefixName: String(s.PrefixName || ""),
+      values: rec.values,
+      status: rec.status,
+      requests: rec.requests,
+    });
+  });
+  students.sort(
+    (a, b) =>
+      a.classLabel.localeCompare(b.classLabel, "th", { numeric: true }) ||
+      (Number(a.studentNumber) || 0) - (Number(b.studentNumber) || 0)
+  );
+  return { status: "success", data: { academicYearId: yearId, year: year ? String(year.Year) : "", students: students } };
+}
+
+// อ่านชีตทั้งแผ่นพร้อมตำแหน่งคอลัมน์ (โยน error ถ้าหัวคอลัมน์ไม่ครบ)
+function sdcOpen_(name, required) {
+  const sheet = SS.getSheetByName(name);
+  if (!sheet) throw new Error("ไม่พบชีต " + name);
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map((h) => String(h).trim());
+  const col = {};
+  required.forEach((h) => {
+    col[h] = headers.indexOf(h);
+    if (col[h] === -1) throw new Error("ชีต " + name + " ไม่มีคอลัมน์ " + h);
+  });
+  return { sheet: sheet, values: values, headers: headers, col: col };
+}
+const SDC_CHECK_COLS = ["CheckID", "StudentID", "AcademicYearID", "FirstName", "LastName", "BirthDate", "CitizenID", "FatherName", "MotherName", "Religion", "CheckedBy", "CheckedAt"];
+const SDC_REQUEST_COLS = ["RequestID", "StudentID", "AcademicYearID", "Field", "OldValue", "NewValue", "Status", "RequestedBy", "RequestedAt", "ReviewedBy", "ReviewedAt", "Note"];
+
+// เขียนแถว (index ใน values; >= จำนวนแถวเดิม = ต่อท้าย) เป็นข้อความล้วน กันชีตแปลงวันที่/เลข 13 หลัก
+function sdcWriteRows_(t, indexes) {
+  const sorted = Array.from(new Set(indexes)).sort((a, b) => a - b);
+  if (!sorted.length) return;
+  const need = sorted[sorted.length - 1] + 1;
+  if (need > t.sheet.getMaxRows()) t.sheet.insertRowsAfter(t.sheet.getMaxRows(), need - t.sheet.getMaxRows() + 200);
+  let i = 0;
+  while (i < sorted.length) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+    const rows = t.values.slice(sorted[i], sorted[j] + 1).map((r) => r.map(sdcText_));
+    t.sheet.getRange(sorted[i] + 1, 1, rows.length, t.headers.length).setNumberFormat("@").setValues(rows);
+    i = j + 1;
+  }
+}
+
+/** ครูประจำชั้นบันทึกผลตรวจ 1 คน: body = { studentId, items: [{ field, action: "ok"|"edit", seen, value? }] } */
+function handleSaveStudentCheck(body) {
+  const sid = String(body.studentId || "").trim();
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!sid || !items.length) return { status: "error", message: "ไม่มีรายการที่ต้องบันทึก" };
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  }
+  try {
+    if (!SS.getSheetByName(SDC_CHECK_SHEET) || !SS.getSheetByName(SDC_REQUEST_SHEET)) return { status: "error", message: SDC_NOT_READY };
+    const yearId = String(curriculumYearInfo_("").currentYearId);
+    const classById = sdcHomeroomClasses_(String(body.userId), yearId);
+    if (!getActiveEnrollments().some((e) => String(e.StudentID).trim() === sid && classById[String(e.ClassID)])) {
+      return { status: "error", message: "นักเรียนคนนี้ไม่ได้อยู่ในห้องที่ท่านเป็นครูประจำชั้น" };
+    }
+    const student = getSheetData("Students").find((s) => String(s.StudentID).trim() === sid);
+    if (!student) return { status: "error", message: "ไม่พบนักเรียนคนนี้ในระบบ" };
+    const current = sdcStudentValues_(student);
+
+    // ตรวจทุกหัวข้อก่อน (ผิดแม้ข้อเดียว = ไม่บันทึกอะไรเลย)
+    const errors = [];
+    const plan = {};
+    items.forEach((it) => {
+      const f = String((it && it.field) || "");
+      if (!Object.prototype.hasOwnProperty.call(SDC_FIELDS, f)) return errors.push("ไม่รู้จักหัวข้อ " + f);
+      if (sdcText_(it.seen) !== current[f]) return errors.push(SDC_FIELDS[f].label + "มีการเปลี่ยนแปลงแล้ว กรุณาโหลดหน้าใหม่");
+      if (it.action === "ok") {
+        if (!current[f]) return errors.push(SDC_FIELDS[f].label + "ยังไม่มีข้อมูล กรุณากดแก้ไข");
+        plan[f] = { ok: true };
+      } else if (it.action === "edit") {
+        const n = sdcNormalize_(f, it.value);
+        if (n.error) return errors.push(n.error);
+        if (n.value === current[f]) return errors.push(SDC_FIELDS[f].label + "เหมือนข้อมูลเดิม ให้กดถูกต้อง");
+        plan[f] = { value: n.value };
+      } else errors.push("คำสั่งไม่ถูกต้อง");
+    });
+    if (errors.length) return { status: "error", message: errors.join(", ") };
+
+    const checks = sdcOpen_(SDC_CHECK_SHEET, SDC_CHECK_COLS);
+    const reqs = sdcOpen_(SDC_REQUEST_SHEET, SDC_REQUEST_COLS);
+    const now = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
+    const by = String(body.userId || "");
+    const rc = reqs.col;
+    const touched = [];
+    Object.keys(plan).forEach((f) => {
+      // คำขอเดิมที่ยังรออนุมัติของหัวข้อนี้ถูกแทนที่ (เก็บแถวไว้เป็นประวัติ)
+      for (let i = 1; i < reqs.values.length; i++) {
+        const r = reqs.values[i];
+        if (String(r[rc.StudentID]) === sid && String(r[rc.AcademicYearID]) === yearId && r[rc.Field] === f && r[rc.Status] === SDC_PENDING) {
+          r[rc.Status] = SDC_CANCELLED;
+          r[rc.ReviewedBy] = by;
+          r[rc.ReviewedAt] = now;
+          touched.push(i);
+        }
+      }
+      if (plan[f].ok) return;
+      const row = new Array(reqs.headers.length).fill("");
+      row[rc.RequestID] = "SDR-" + Utilities.getUuid();
+      row[rc.StudentID] = sid;
+      row[rc.AcademicYearID] = yearId;
+      row[rc.Field] = f;
+      row[rc.OldValue] = current[f];
+      row[rc.NewValue] = plan[f].value;
+      row[rc.Status] = SDC_PENDING;
+      row[rc.RequestedBy] = by;
+      row[rc.RequestedAt] = now;
+      reqs.values.push(row);
+      touched.push(reqs.values.length - 1);
+    });
+
+    const cc = checks.col;
+    const checkId = yearId + "-" + sid;
+    let idx = checks.values.findIndex((r, i) => i > 0 && String(r[cc.CheckID]) === checkId);
+    if (idx === -1) {
+      const row = new Array(checks.headers.length).fill("");
+      row[cc.CheckID] = checkId;
+      row[cc.StudentID] = sid;
+      row[cc.AcademicYearID] = yearId;
+      checks.values.push(row);
+      idx = checks.values.length - 1;
+    }
+    const checkRow = checks.values[idx];
+    Object.keys(plan).forEach((f) => (checkRow[cc[SDC_FIELDS[f].col]] = plan[f].ok ? SDC_OK : SDC_PENDING));
+    checkRow[cc.CheckedBy] = by;
+    checkRow[cc.CheckedAt] = now;
+
+    // เขียนคำขอก่อนสถานะ: ถ้าล้มกลางทาง กดบันทึกซ้ำได้ (คำขอเดิมถูกแทนที่)
+    if (touched.length) {
+      sdcWriteRows_(reqs, touched);
+      invalidateSheetCache(SDC_REQUEST_SHEET);
+    }
+    sdcWriteRows_(checks, [idx]);
+    invalidateSheetCache(SDC_CHECK_SHEET);
+
+    const toObj = (t, r) => {
+      const o = {};
+      t.headers.forEach((h, i) => (o[h] = r[i]));
+      return o;
+    };
+    const latest = {};
+    reqs.values.slice(1).forEach((r) => {
+      if (String(r[rc.StudentID]) === sid && String(r[rc.AcademicYearID]) === yearId) latest[r[rc.Field]] = toObj(reqs, r);
+    });
+    const nEdit = Object.keys(plan).filter((f) => !plan[f].ok).length;
+    return {
+      status: "success",
+      message: nEdit ? "บันทึกแล้ว ส่งคำขอแก้ไข " + nEdit + " หัวข้อให้นายทะเบียนอนุมัติ" : "บันทึกผลการตรวจสอบแล้ว",
+      data: sdcRecord_(student, toObj(checks, checkRow), latest),
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** หน้านายทะเบียน: คำขอที่รออนุมัติ (ทุกปี) + ที่พิจารณาแล้วของปีปัจจุบัน (อ่านอย่างเดียว) */
+function handleGetStudentDataRequests() {
+  if (!SS.getSheetByName(SDC_REQUEST_SHEET)) return { status: "error", message: SDC_NOT_READY };
+  const yearId = String(curriculumYearInfo_("").currentYearId);
+  const rows = getSheetData(SDC_REQUEST_SHEET).filter(
+    (r) => r.Status === SDC_PENDING || (String(r.AcademicYearID) === yearId && (r.Status === SDC_APPROVED || r.Status === SDC_REJECTED))
+  );
+  const studentById = {};
+  const nameById = {};
+  const classOf = {};
+  if (rows.length) {
+    getSheetData("Students").forEach((s) => (studentById[String(s.StudentID).trim()] = s));
+    getSheetData("Users").forEach((u) => (nameById[String(u.UserID)] = String(u.FullName || "")));
+    const classById = {};
+    getCachedSheetData("Classes", 60).forEach((c) => (classById[String(c.ClassID)] = c));
+    getCachedSheetData("StudentEnrollments", 1800).forEach((e) => {
+      const c = classById[String(e.ClassID)];
+      if (c) classOf[String(c.AcademicYearID) + "|" + String(e.StudentID).trim()] = String(c.GradeLevel).trim() + "/" + String(c.RoomNumber);
+    });
+  }
+  const list = [];
+  rows.forEach((r) => {
+    const sid = String(r.StudentID);
+    const s = studentById[sid];
+    const spec = SDC_FIELDS[r.Field];
+    if (!s || !spec) return;
+    list.push({
+      requestId: String(r.RequestID),
+      studentId: sid,
+      fullName: String(s.PrefixName || "") + String(s.FirstName || "") + " " + String(s.LastName || ""),
+      classLabel: classOf[String(r.AcademicYearID) + "|" + sid] || "",
+      field: String(r.Field),
+      label: spec.label,
+      currentValue: sdcText_(s[spec.col]),
+      oldValue: sdcText_(r.OldValue),
+      newValue: sdcText_(r.NewValue),
+      status: String(r.Status),
+      requestedBy: nameById[String(r.RequestedBy)] || String(r.RequestedBy),
+      requestedAt: sdcText_(r.RequestedAt),
+      reviewedBy: nameById[String(r.ReviewedBy)] || String(r.ReviewedBy || ""),
+      reviewedAt: sdcText_(r.ReviewedAt),
+      note: sdcText_(r.Note),
+    });
+  });
+  return { status: "success", data: { requests: list } };
+}
+
+/** นายทะเบียนพิจารณา: body = { decision: "approve"|"reject", note?, items: [{ requestId, seen }] } (seen = ค่าปัจจุบันที่เห็นบนหน้าจอ) */
+function handleReviewStudentDataRequests(body) {
+  const approve = body.decision === "approve";
+  if (!approve && body.decision !== "reject") return { status: "error", message: "คำสั่งไม่ถูกต้อง" };
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!items.length) return { status: "error", message: "กรุณาเลือกคำขอ" };
+  if (items.length > 200) return { status: "error", message: "พิจารณาได้ครั้งละไม่เกิน 200 รายการ" };
+  const note = String(body.note || "").replace(/\s+/g, " ").trim().slice(0, 300);
+  if (!approve && !note) return { status: "error", message: "กรุณาระบุเหตุผลที่ไม่อนุมัติ" };
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  }
+  try {
+    const reqs = sdcOpen_(SDC_REQUEST_SHEET, SDC_REQUEST_COLS);
+    const checks = sdcOpen_(SDC_CHECK_SHEET, SDC_CHECK_COLS);
+    const studs = sdcOpen_("Students", ["StudentID"].concat(Object.keys(SDC_FIELDS).map((f) => SDC_FIELDS[f].col)));
+    const rc = reqs.col;
+    const cc = checks.col;
+    const reqIdx = {};
+    reqs.values.forEach((r, i) => { if (i) reqIdx[String(r[rc.RequestID])] = i; });
+    const checkIdx = {};
+    checks.values.forEach((r, i) => { if (i) checkIdx[String(r[cc.CheckID])] = i; });
+    const studIdx = {};
+    studs.values.forEach((r, i) => { if (i) studIdx[String(r[studs.col.StudentID]).trim()] = i; });
+
+    const now = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
+    const by = String(body.userId || "");
+    const skipped = [];
+    const reqTouched = [];
+    const checkTouched = [];
+    let studentsWritten = 0;
+    items.forEach((it) => {
+      const i = reqIdx[String((it && it.requestId) || "")];
+      const r = i === undefined ? null : reqs.values[i];
+      if (!r || r[rc.Status] !== SDC_PENDING) return skipped.push("คำขอถูกพิจารณาหรือแก้ไขไปแล้ว");
+      const f = String(r[rc.Field]);
+      const sid = String(r[rc.StudentID]).trim();
+      const si = studIdx[sid];
+      if (si === undefined || !Object.prototype.hasOwnProperty.call(SDC_FIELDS, f)) return skipped.push(sid + ": ไม่พบนักเรียน");
+      if (approve) {
+        const c = studs.col[SDC_FIELDS[f].col];
+        const cur = sdcText_(studs.values[si][c]);
+        if (cur !== sdcText_(it.seen)) return skipped.push(sid + ": " + SDC_FIELDS[f].label + "ในระบบเปลี่ยนไปแล้ว กรุณาโหลดใหม่");
+        const n = sdcNormalize_(f, sdcText_(r[rc.NewValue]));
+        if (n.error) return skipped.push(sid + ": " + n.error);
+        if (cur !== n.value) {
+          // แก้เฉพาะช่องเดียวของนักเรียนคนนี้ ไม่เขียนทับทั้งแถว
+          const cell = studs.sheet.getRange(si + 1, c + 1);
+          if (f === "citizenId") cell.setNumberFormat("@"); // กันเลข 0 นำหน้าหาย
+          cell.setValue(n.value);
+          studs.values[si][c] = n.value;
+          studentsWritten++;
+        }
+        r[rc.OldValue] = cur;
+      }
+      r[rc.Status] = approve ? SDC_APPROVED : SDC_REJECTED;
+      r[rc.ReviewedBy] = by;
+      r[rc.ReviewedAt] = now;
+      r[rc.Note] = note;
+      reqTouched.push(i);
+      const ci = checkIdx[String(r[rc.AcademicYearID]) + "-" + sid];
+      if (ci !== undefined) {
+        checks.values[ci][cc[SDC_FIELDS[f].col]] = approve ? SDC_OK : SDC_REJECTED;
+        checkTouched.push(ci);
+      }
+    });
+
+    if (studentsWritten) {
+      invalidateSheetCache("Students");
+      CacheService.getScriptCache().remove("classesPageData");
+    }
+    if (reqTouched.length) {
+      sdcWriteRows_(checks, checkTouched);
+      sdcWriteRows_(reqs, reqTouched);
+      invalidateSheetCache(SDC_CHECK_SHEET);
+      invalidateSheetCache(SDC_REQUEST_SHEET);
+    }
+    const tail = skipped.length ? " (ข้าม " + skipped.length + " รายการ: " + skipped.slice(0, 5).join(", ") + ")" : "";
+    if (!reqTouched.length) return { status: "error", message: "ไม่ได้ดำเนินการ" + tail };
+    return {
+      status: "success",
+      message: (approve ? "อนุมัติและแก้ข้อมูลแล้ว " : "บันทึกไม่อนุมัติแล้ว ") + reqTouched.length + " รายการ" + tail,
+      data: { done: reqTouched.length, skipped: skipped },
+    };
   } finally {
     lock.releaseLock();
   }

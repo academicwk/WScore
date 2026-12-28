@@ -68,6 +68,8 @@ const FAST_ACTIONS = {
   getPt01PageData: "fastcheck", // ออก ปถ.01 (20 ธ.ค. 2569)
   getYearEvaluationPageData: "fastcheck", // คุณลักษณะฯ/อ่านคิดเขียน (25 ธ.ค. 2569)
   getHomeroomEvaluationData: "fastcheck",
+  getStudentCheckPageData: "fastcheck", // ตรวจสอบข้อมูลนักเรียน (28 ธ.ค. 2569)
+  getStudentDataRequests: "fastcheck",
 };
 
 async function callFastApi(action, payload) {

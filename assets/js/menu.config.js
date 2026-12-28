@@ -39,6 +39,13 @@ const MENU_CONFIG = [
   href: "grade-report.html",
 },
   {
+    // ครูประจำชั้นทุกระดับ (อนุบาล + ประถม) — 28 ธ.ค. 2569
+    roles: ["HOMEROOM_TEACHER"],
+    icon: "fa-user-check",
+    label: "ตรวจสอบข้อมูลนักเรียน",
+    href: "homeroom-student-check.html",
+  },
+  {
     roles: ["HOMEROOM_TEACHER"],
     icon: "fa-star",
     label: "คุณลักษณะ/คิดวิเคราะห์อ่านเขียน",
@@ -190,6 +197,14 @@ const MENU_CONFIG = [
   },
 
   // กลุ่ม "ตรวจสอบข้อมูล"
+  {
+    // คำขอแก้ข้อมูลนักเรียนจากครูประจำชั้น (28 ธ.ค. 2569)
+    roles: ["REGISTRAR"],
+    group: "ตรวจสอบข้อมูล",
+    icon: "fa-user-pen",
+    label: "คำขอแก้ข้อมูลนักเรียน",
+    href: "student-data-requests.html",
+  },
   {
     // ยังไม่ได้สร้างหน้านี้ (จะทำในอนาคต) — 27 ก.ย. 2569
     roles: ["REGISTRAR"],

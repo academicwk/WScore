@@ -285,6 +285,8 @@ const HANDLERS = {
   getPt01PageData: (g, body) => g.handleGetPt01PageData(body), // ออก ปถ.01 (20 ธ.ค. 2569)
   getYearEvaluationPageData: (g) => g.handleGetYearEvaluationPageData(), // คุณลักษณะฯ/อ่านคิดเขียน (25 ธ.ค. 2569)
   getHomeroomEvaluationData: (g, body) => g.handleGetHomeroomEvaluationData(body), // ครูประจำชั้นดูผล (25 ธ.ค. 2569)
+  getStudentCheckPageData: (g, body) => g.handleGetStudentCheckPageData(body), // ตรวจสอบข้อมูลนักเรียน (28 ธ.ค. 2569)
+  getStudentDataRequests: (g) => g.handleGetStudentDataRequests(), // คำขอแก้ข้อมูลนักเรียน (28 ธ.ค. 2569)
 };
 // ปีการศึกษาปัจจุบัน + ภาคเรียนที่เปิด (ตรรกะเดียวกับต้น handleGetRegistrarTeacherProgressOverview) — คืน null ถ้าไม่แน่ใจ
 function currentPeriodForScores(g) {

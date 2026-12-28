@@ -33,6 +33,8 @@ const DEFAULT_TABLES = {
   "getPt01PageData|": ["CurriculumYears", "HistoricalResults", "TeachingAssignments"], // ออก ปถ.01 (20 ธ.ค. 2569)
   "getYearEvaluationPageData|": ["YearEvaluations"], // คุณลักษณะฯ/อ่านคิดเขียน (25 ธ.ค. 2569)
   "getHomeroomEvaluationData|": ["YearEvaluations"],
+  "getStudentCheckPageData|": ["StudentDataChecks", "StudentDataRequests"], // ตรวจสอบข้อมูลนักเรียน (28 ธ.ค. 2569)
+  "getStudentDataRequests|": ["StudentDataRequests", "Users"],
 };
 
 function cfg() {

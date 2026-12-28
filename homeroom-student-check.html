@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
+<title>ตรวจสอบข้อมูลนักเรียน - W-Score</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="assets/js/theme.config.js"></script>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body class="font-sans bg-gray-50">
+
+  <div id="app-header"></div>
+  <div id="app-sidebar"></div>
+
+  <main class="pt-16 lg:pl-64 min-h-screen transition-all">
+    <div class="p-4 sm:p-6">
+
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
+        <div>
+          <h1 class="text-lg font-bold text-wsecondary"><i class="fa-solid fa-user-check text-wprimary mr-2"></i>ตรวจสอบข้อมูลนักเรียน</h1>
+          <p class="text-xs text-gray-500 mt-1">การแก้ไขจะมีผลเมื่อนายทะเบียนอนุมัติ <span id="yearLabel"></span></p>
+        </div>
+        <div id="roomBox" class="hidden">
+          <label for="roomFilter" class="block text-xs text-gray-500 mb-1">ห้อง</label>
+          <select id="roomFilter" class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
+        </div>
+      </div>
+
+      <div id="statusBar" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600 mb-2"></div>
+      <div id="legend" class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 mb-3"></div>
+      <div id="emptyPanel" class="hidden bg-white rounded-xl shadow p-6 text-center text-sm text-gray-500"></div>
+
+      <div id="tableCard" class="hidden bg-white rounded-xl shadow overflow-hidden">
+        <table class="w-full text-sm">
+          <thead class="bg-gray-50 text-gray-600 text-xs">
+            <tr id="tableHead" class="border-b border-gray-200"></tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <div id="checkModal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="modalName">
+    <div class="bg-white w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl shadow-xl max-h-[92vh] flex flex-col">
+      <div class="flex items-start justify-between gap-3 px-4 sm:px-6 py-4 border-b border-gray-200">
+        <div class="min-w-0">
+          <h2 id="modalName" class="font-bold text-wsecondary"></h2>
+          <p id="modalSub" class="text-xs text-gray-500 mt-0.5"></p>
+        </div>
+        <button type="button" id="modalClose" class="text-gray-400 hover:text-gray-600 text-xl px-2" aria-label="ปิด"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div id="modalBody" class="overflow-y-auto px-4 sm:px-6 divide-y divide-gray-100"></div>
+      <datalist id="religionList"><option value="พุทธ"></option><option value="อิสลาม"></option><option value="คริสต์"></option></datalist>
+      <div class="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-gray-200">
+        <span id="modalStatus" class="text-xs text-gray-500"></span>
+        <div class="flex gap-2 shrink-0">
+          <button type="button" id="modalCancel" class="px-4 py-2 text-sm border border-gray-300 rounded-lg text-gray-600 hover:bg-gray-50">ปิด</button>
+          <button type="button" id="modalSave" class="px-4 py-2 text-sm rounded-lg bg-wprimary hover:bg-wprimary-dark text-white font-medium disabled:opacity-40" disabled><i class="fa-solid fa-floppy-disk mr-1"></i>บันทึก</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script src="assets/js/api.config.js"></script>
+<script src="assets/js/menu.config.js"></script>
+<script src="assets/js/layout.js"></script>
+<script src="assets/js/homeroom-student-check.js"></script>
+</body>
+</html>
