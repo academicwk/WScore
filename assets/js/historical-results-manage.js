@@ -67,6 +67,7 @@ async function loadHistorical(params) {
     histDirty = false;
     pastedRows = new Set();
     renderSelectors();
+    renderYearCheck();
     renderGrid();
   } catch (err) {
     status.innerHTML = '<span class="text-red-500">เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ</span>';
@@ -85,6 +86,86 @@ function renderSelectors() {
     ? d.yearOptions.map((o) => `<option value="${o.academicYearId}">${o.year} (ตอนเรียน ${o.gradeLevel})</option>`).join("")
     : '<option value="">- ไม่มีปีย้อนหลัง -</option>';
   yearSelect.value = d.academicYearId;
+}
+
+// ตัวตรวจสอบรายปี: นักเรียนที่ยังไม่มีผลการเรียนบันทึกเลยในแต่ละปี (นับจากข้อมูลที่บันทึกแล้ว ไม่ใช่ที่กำลังพิมพ์)
+function renderYearCheck() {
+  const panel = document.getElementById("yearCheckPanel");
+  const list = histData.missingByYear || [];
+  const total = histData.students.length;
+  panel.classList.toggle("hidden", list.length === 0 || total === 0);
+  if (list.length === 0 || total === 0) {
+    panel.innerHTML = "";
+    return;
+  }
+  panel.innerHTML = `
+    <h2 class="text-sm font-semibold text-wsecondary mb-3">
+      <i class="fa-solid fa-magnifying-glass text-wprimary mr-1"></i>นักเรียน ${escapeHtml(histData.currentGradeLevel)} ที่ยังไม่มีผลการเรียนบันทึกเลย แยกตามปี
+    </h2>
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      ${list
+        .map((y) => {
+          const o = histData.yearOptions.find((x) => x.academicYearId === y.academicYearId) || {};
+          const n = y.missing.length;
+          const tone = n ? "bg-red-50 border-red-200 hover:bg-red-100" : "bg-green-50 border-green-200";
+          const current = y.academicYearId === histData.academicYearId ? "ring-2 ring-wprimary/40" : "";
+          return `
+          <button type="button" class="year-check text-left border rounded-lg p-3 transition ${tone} ${current}" data-year="${escapeHtml(y.academicYearId)}" ${n ? "" : "disabled"}>
+            <div class="text-xs text-gray-600">ปี ${escapeHtml(o.year)} (${escapeHtml(o.gradeLevel)})</div>
+            ${
+              n
+                ? `<div class="text-red-600 font-bold text-xl">${n} <span class="text-xs font-normal text-gray-500">/ ${total} คน</span></div>
+                   <div class="text-xs text-red-600">ดูรายชื่อ <i class="fa-solid fa-chevron-right text-[10px]"></i></div>`
+                : `<div class="text-green-700 font-bold text-xl"><i class="fa-solid fa-circle-check"></i></div>
+                   <div class="text-xs text-green-700">มีผลบันทึกแล้วทุกคน</div>`
+            }
+          </button>`;
+        })
+        .join("")}
+    </div>`;
+  panel.querySelectorAll(".year-check").forEach((btn) => btn.addEventListener("click", () => openYearCheck(btn.dataset.year)));
+}
+
+async function openYearCheck(academicYearId) {
+  const y = histData.missingByYear.find((x) => x.academicYearId === academicYearId);
+  const o = histData.yearOptions.find((x) => x.academicYearId === academicYearId);
+  if (!y || !o) return;
+  const byId = {};
+  histData.students.forEach((s) => (byId[s.studentId] = s));
+  const rows = y.missing
+    .map((m, i) => {
+      const s = byId[m.studentId];
+      const notes = [];
+      if (m.admittedLater) notes.push(`เข้าเรียนที่นี่ปี ${escapeHtml(m.admittedLater)}`);
+      if (s.previousSchool) notes.push(`ย้ายมาจาก ${escapeHtml(s.previousSchool)}`);
+      if (m.activityOnly) notes.push("มีเฉพาะผล ผ/มผ ยังไม่มีเกรดรายวิชา");
+      return `
+      <tr class="border-b border-gray-100">
+        <td class="py-2 pr-2 text-gray-400 align-top">${i + 1}</td>
+        <td class="py-2 pr-2 whitespace-nowrap align-top">${escapeHtml(s.classLabel)} เลขที่ ${escapeHtml(s.studentNumber)}</td>
+        <td class="py-2 align-top">
+          <a href="historical-student-manage.html?studentId=${encodeURIComponent(s.studentId)}" class="text-wprimary hover:underline">${escapeHtml(s.fullName)}</a>
+          <span class="text-gray-400 text-xs">(${escapeHtml(s.studentId)})</span>
+          ${notes.length ? `<div class="text-xs text-amber-700">${notes.join(" · ")}</div>` : ""}
+        </td>
+      </tr>`;
+    })
+    .join("");
+  const isCurrent = academicYearId === histData.academicYearId;
+  const r = await Swal.fire({
+    title: `ยังไม่มีผลการเรียน ปี ${escapeHtml(o.year)} (${escapeHtml(o.gradeLevel)})`,
+    html: `
+      <p class="text-sm text-gray-500 mb-2">${y.missing.length} คน จาก ${histData.students.length} คน — กดชื่อเพื่อบันทึกรายคน</p>
+      <div class="max-h-[50vh] overflow-y-auto text-left"><table class="w-full text-sm"><tbody>${rows}</tbody></table></div>`,
+    width: 640,
+    showConfirmButton: !isCurrent,
+    confirmButtonText: `เปิดตารางปี ${escapeHtml(o.year)}`,
+    showCancelButton: true,
+    cancelButtonText: "ปิด",
+    confirmButtonColor: "#268244",
+  });
+  if (!r.isConfirmed || !(await confirmDiscard())) return;
+  loadHistorical({ currentGradeLevel: histData.currentGradeLevel, academicYearId });
 }
 
 function escapeHtml(s) {

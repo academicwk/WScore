@@ -3332,6 +3332,39 @@ function histCurriculumSubjects_(academicYearId, gradeLevel) {
     }));
 }
 
+// ปีการศึกษา (พ.ศ.) ที่เข้าเรียน จาก AdmissionDate — เข้าตั้งแต่ เม.ย. นับเป็นปีการศึกษาใหม่; อ่านไม่ได้/ว่าง = NaN
+function histAdmissionYear_(v) {
+  const text = v instanceof Date ? Utilities.formatDate(v, "Asia/Bangkok", "yyyy-MM-dd") : String(v === undefined || v === null ? "" : v).trim();
+  const m = /^(\d{4})-(\d{1,2})-\d{1,2}/.exec(text);
+  if (!m) return NaN;
+  const y = Number(m[1]) + (Number(m[1]) < 2400 ? 543 : 0);
+  return Number(m[2]) >= 4 ? y : y - 1;
+}
+
+// ตัวตรวจสอบรายปี (28 ธ.ค. 2569): นักเรียนที่ยังไม่มีผลการเรียนเลยในแต่ละปีย้อนหลัง
+// "มีผล" = มีเกรดตัวเลขอย่างน้อย 1 วิชา (รวมวิชาโรงเรียนเดิม) — มีแค่ ผ/มผ ถือว่ายังไม่มีผล (เกณฑ์เดียวกับแถบแดงในตาราง)
+function histMissingByYear_(yearOptions, students, admissionYearById, rows) {
+  const graded = {};
+  const passOnly = {};
+  rows.forEach((r) => {
+    const grade = String(r.Grade === undefined || r.Grade === null ? "" : r.Grade).trim();
+    if (grade === "") return;
+    const key = String(r.AcademicYearID) + "|" + String(r.StudentID);
+    if (isNaN(Number(grade))) passOnly[key] = true;
+    else graded[key] = true;
+  });
+  return yearOptions.map((o) => ({
+    academicYearId: o.academicYearId,
+    missing: students
+      .filter((s) => !graded[o.academicYearId + "|" + s.studentId])
+      .map((s) => ({
+        studentId: s.studentId,
+        activityOnly: !!passOnly[o.academicYearId + "|" + s.studentId],
+        admittedLater: admissionYearById[s.studentId] > Number(o.year) ? String(admissionYearById[s.studentId]) : "",
+      })),
+  }));
+}
+
 function handleGetHistoricalEntryPageData(body) {
   const info = curriculumYearInfo_("");
   const currentYearId = info.currentYearId;
@@ -3362,6 +3395,7 @@ function handleGetHistoricalEntryPageData(body) {
     students: [],
     results: {},
     customCount: {},
+    missingByYear: [],
   };
   if (!selected) return { status: "success", data: base };
 
@@ -3396,7 +3430,11 @@ function handleGetHistoricalEntryPageData(body) {
   const idSet = {};
   students.forEach((s) => (idSet[s.studentId] = true));
   const yearKey = String(selected.academicYearId);
-  getSheetData(HIST_SHEET).forEach((r) => {
+  const histRows = getSheetData(HIST_SHEET);
+  const admissionYearById = {};
+  students.forEach((s) => (admissionYearById[s.studentId] = histAdmissionYear_((studentById[s.studentId] || {}).AdmissionDate)));
+  base.missingByYear = histMissingByYear_(yearOptions, students, admissionYearById, histRows);
+  histRows.forEach((r) => {
     const sid = String(r.StudentID);
     if (String(r.AcademicYearID) !== yearKey || !idSet[sid]) return;
     if (String(r.SubjectName === undefined || r.SubjectName === null ? "" : r.SubjectName).trim() !== "") {
