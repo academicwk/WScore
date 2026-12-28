@@ -35,6 +35,7 @@ const DEFAULT_TABLES = {
   "getHomeroomEvaluationData|": ["YearEvaluations"],
   "getStudentCheckPageData|": ["StudentDataChecks", "StudentDataRequests"], // ตรวจสอบข้อมูลนักเรียน (28 ธ.ค. 2569)
   "getStudentDataRequests|": ["StudentDataRequests", "Users"],
+  "getStudentBulkFieldsData|": [], // กำหนดข้อมูลทั้งห้อง/ทั้งชั้น (28 ธ.ค. 2569) ใช้ตารางพื้นฐาน
 };
 
 function cfg() {

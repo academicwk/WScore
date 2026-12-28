@@ -72,6 +72,8 @@ const ACTION_ROLES = {
   getStudents: ["REGISTRAR"],
   addStudent: ["REGISTRAR"],
   addStudentsBulk: ["REGISTRAR"],
+  getStudentBulkFieldsData: ["REGISTRAR"], // กำหนดข้อมูลทั้งห้อง/ทั้งชั้น (28 ธ.ค. 2569)
+  updateStudentsBulkFields: ["REGISTRAR"],
   updateStudent: ["REGISTRAR"],
   deleteStudent: ["REGISTRAR"],
   getUsers: ["REGISTRAR"],
@@ -403,6 +405,12 @@ function doPost(e) {
         break;
       case "addStudentsBulk":
         result = handleAddStudentsBulk(body);
+        break;
+      case "getStudentBulkFieldsData":
+        result = handleGetStudentBulkFieldsData();
+        break;
+      case "updateStudentsBulkFields":
+        result = handleUpdateStudentsBulkFields(body);
         break;
       case "updateStudent":
         result = handleUpdateStudent(body);
@@ -4003,6 +4011,141 @@ function handleAddStudentsBulk(body) {
         ? "นำเข้าสำเร็จ " + newRows.length + " คน" + (skipped.length ? " (ข้าม " + skipped.length + " รายการ: " + skipped.join(", ") + ")" : "")
         : "ไม่สามารถนำเข้านักเรียนได้เลย: " + skipped.join(", ");
     return { status: newRows.length > 0 ? "success" : "error", message: message, added: newRows.length, skipped: skipped };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * ===== กำหนดข้อมูลนักเรียนทั้งห้อง/ทั้งชั้นในคราวเดียว (28 ธ.ค. 2569) =====
+ * แก้ได้เฉพาะ 4 คอลัมน์นี้ของชีต Students คอลัมน์อื่นไม่ถูกแตะ
+ */
+const STUDENT_BULK_FIELDS = {
+  admissionDate: { col: "AdmissionDate", label: "วันที่เข้าศึกษา" },
+  previousSchool: { col: "PreviousSchool", label: "โรงเรียนเดิม" },
+  previousSchoolProvince: { col: "PreviousSchoolProvince", label: "จังหวัด" },
+  lastGradeLevel: { col: "LastGradeLevel", label: "ชั้นเรียนสุดท้าย" },
+};
+
+// นักเรียนที่กำลังศึกษา/ขาดเรียนนาน ในห้องของปีปัจจุบัน (อนุบาล + ประถม) พร้อมค่าเดิมของ 4 ช่อง (อ่านอย่างเดียว)
+function handleGetStudentBulkFieldsData() {
+  const info = curriculumYearInfo_("");
+  const yearId = String(info.currentYearId);
+  const year = info.years.find((y) => String(y.AcademicYearID) === yearId);
+  const rank = (g) => {
+    const i = CURRICULUM_GRADE_LEVELS.indexOf(g);
+    return i === -1 ? 99 : i;
+  };
+  const classes = getCachedSheetData("Classes", 60)
+    .filter((c) => String(c.AcademicYearID) === yearId)
+    .map((c) => ({ classId: String(c.ClassID), gradeLevel: String(c.GradeLevel).trim(), roomNumber: String(c.RoomNumber) }))
+    .sort(
+      (a, b) =>
+        rank(a.gradeLevel) - rank(b.gradeLevel) ||
+        a.gradeLevel.localeCompare(b.gradeLevel, "th") ||
+        a.roomNumber.localeCompare(b.roomNumber, "th", { numeric: true })
+    );
+  const classOrder = {};
+  classes.forEach((c, i) => (classOrder[c.classId] = i));
+  const studentById = {};
+  getSheetData("Students").forEach((s) => (studentById[String(s.StudentID).trim()] = s));
+  const students = [];
+  getActiveEnrollments().forEach((e) => {
+    const order = classOrder[String(e.ClassID)];
+    const s = studentById[String(e.StudentID).trim()];
+    if (order === undefined || !s) return;
+    const c = classes[order];
+    const row = {
+      studentId: String(s.StudentID).trim(),
+      classId: c.classId,
+      gradeLevel: c.gradeLevel,
+      classLabel: c.gradeLevel + "/" + c.roomNumber,
+      studentNumber: String(e.StudentNumber),
+      fullName: String(s.PrefixName || "") + String(s.FirstName || "") + " " + String(s.LastName || ""),
+    };
+    Object.keys(STUDENT_BULK_FIELDS).forEach((f) => (row[f] = sdcText_(s[STUDENT_BULK_FIELDS[f].col])));
+    students.push(row);
+  });
+  students.sort(
+    (a, b) => classOrder[a.classId] - classOrder[b.classId] || (Number(a.studentNumber) || 0) - (Number(b.studentNumber) || 0)
+  );
+  return { status: "success", data: { year: year ? String(year.Year) : "", classes: classes, students: students } };
+}
+
+// ตรวจ/จัดรูปค่าที่กำหนด คืน { value } หรือ { error }
+function studentBulkNormalize_(field, raw) {
+  const label = STUDENT_BULK_FIELDS[field].label;
+  const v = String(raw === undefined || raw === null ? "" : raw).replace(/\s+/g, " ").trim();
+  if (!v) return { error: "กรุณากรอก" + label };
+  if (/[<>]/.test(v) || /^[=+@]/.test(v)) return { error: label + "มีอักขระที่ไม่อนุญาต" };
+  if (v.length > 120) return { error: label + "ยาวเกินไป" };
+  if (field === "admissionDate") {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    const d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+    if (!d || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return { error: label + "ไม่ถูกต้อง" };
+    if (+m[1] < 2005 || +m[1] > new Date().getFullYear() + 1) return { error: "ปีของ" + label + "ไม่ถูกต้อง" };
+  }
+  return { value: v };
+}
+
+/**
+ * body = { values: { ช่อง: ค่าใหม่ }, items: [{ studentId, seen: { ช่อง: ค่าเดิมที่เห็นบนจอ } }] }
+ * แก้เฉพาะช่องที่อยู่ใน seen ของแต่ละคน; ค่าในระบบไม่ตรงกับที่เห็นบนจอ (มีคนแก้ไปก่อน) = ข้ามช่องนั้น
+ */
+function handleUpdateStudentsBulkFields(body) {
+  const rawValues = body.values && typeof body.values === "object" ? body.values : {};
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!items.length) return { status: "error", message: "กรุณาเลือกนักเรียน" };
+  if (items.length > 500) return { status: "error", message: "แก้ไขได้ครั้งละไม่เกิน 500 คน" };
+  const fields = Object.keys(STUDENT_BULK_FIELDS).filter((f) => rawValues[f] !== undefined);
+  if (!fields.length) return { status: "error", message: "กรุณากรอกข้อมูลอย่างน้อย 1 ช่อง" };
+  const values = {};
+  for (const f of fields) {
+    const n = studentBulkNormalize_(f, rawValues[f]);
+    if (n.error) return { status: "error", message: n.error };
+    values[f] = n.value;
+  }
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return { status: "error", message: "ขณะนี้มีผู้ใช้งานบันทึกข้อมูลพร้อมกันจำนวนมาก กรุณาลองใหม่อีกครั้ง" };
+  }
+  try {
+    const t = sdcOpen_("Students", ["StudentID"].concat(Object.keys(STUDENT_BULK_FIELDS).map((f) => STUDENT_BULK_FIELDS[f].col)));
+    const rowOf = {};
+    t.values.forEach((r, i) => { if (i) rowOf[String(r[t.col.StudentID]).trim()] = i; });
+    const cells = {};
+    const touched = {};
+    const skipped = [];
+    items.forEach((it) => {
+      const sid = String((it && it.studentId) || "").trim();
+      const i = rowOf[sid];
+      if (i === undefined) return skipped.push(sid + ": ไม่พบนักเรียน");
+      const seen = (it && it.seen) || {};
+      fields.forEach((f) => {
+        if (!Object.prototype.hasOwnProperty.call(seen, f)) return;
+        const c = t.col[STUDENT_BULK_FIELDS[f].col];
+        const cur = sdcText_(t.values[i][c]);
+        if (cur === values[f]) return;
+        if (cur !== sdcText_(seen[f])) return skipped.push(sid + ": " + STUDENT_BULK_FIELDS[f].label + "ในระบบเปลี่ยนไปแล้ว");
+        (cells[f] = cells[f] || {})[i + 1] = c + 1;
+        touched[sid] = true;
+      });
+    });
+    const done = [];
+    Object.keys(cells).forEach((f) => {
+      const a1 = Object.keys(cells[f]).map((row) => t.sheet.getRange(Number(row), cells[f][row]).getA1Notation());
+      t.sheet.getRangeList(a1).setNumberFormat("@").setValue(values[f]); // เก็บเป็นข้อความเหมือนข้อมูลเดิมของคอลัมน์
+      done.push(STUDENT_BULK_FIELDS[f].label + " " + a1.length + " คน");
+    });
+    const tail = skipped.length ? " (ข้าม " + skipped.length + " รายการ: " + skipped.slice(0, 5).join(", ") + (skipped.length > 5 ? " ..." : "") + ")" : "";
+    if (!done.length) return { status: "error", message: "ไม่มีข้อมูลที่ถูกแก้ไข" + tail };
+    invalidateSheetCache("Students");
+    return {
+      status: "success",
+      message: "แก้ไขแล้ว " + Object.keys(touched).length + " คน: " + done.join(", ") + tail,
+      data: { students: Object.keys(touched).length, skipped: skipped },
+    };
   } finally {
     lock.releaseLock();
   }

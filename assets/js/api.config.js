@@ -70,6 +70,7 @@ const FAST_ACTIONS = {
   getHomeroomEvaluationData: "fastcheck",
   getStudentCheckPageData: "fastcheck", // ตรวจสอบข้อมูลนักเรียน (28 ธ.ค. 2569)
   getStudentDataRequests: "fastcheck",
+  getStudentBulkFieldsData: "fastcheck", // กำหนดข้อมูลทั้งห้อง/ทั้งชั้น (28 ธ.ค. 2569)
 };
 
 async function callFastApi(action, payload) {
