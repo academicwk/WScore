@@ -30,7 +30,7 @@
           <h1 class="text-lg font-bold text-wsecondary">
             <i class="fa-solid fa-user-clock text-wprimary mr-2"></i>บันทึกผลการเรียนย้อนหลังรายคน
           </h1>
-          <p class="text-xs text-gray-500 mt-1">สำหรับนักเรียนย้ายมาที่โรงเรียนเดิมใช้รายวิชาต่างจากหลักสูตรของเรา — บันทึกทีละปี</p>
+          <p class="text-xs text-gray-500 mt-1">สำหรับนักเรียนย้ายมาที่โรงเรียนเดิมใช้รายวิชาต่างจากหลักสูตรของเรา — กรอกได้ทุกปีในหน้าเดียวตาม ปพ.1 แล้วบันทึกครั้งเดียว</p>
         </div>
         <a href="historical-results-manage.html" class="flex items-center gap-2 text-sm text-wprimary hover:underline">
           <i class="fa-solid fa-table"></i>กลับไปหน้าบันทึกทั้งระดับชั้น
@@ -48,48 +48,26 @@
         <div id="studentInfo" class="hidden mt-3"></div>
       </div>
 
-      <div id="editorCard" class="hidden bg-white rounded-xl shadow p-4">
-        <div class="flex flex-wrap items-end gap-3 mb-3">
-          <div>
-            <label for="yearSelect" class="block text-xs text-gray-500 mb-1">ผลการเรียนของปี</label>
-            <select id="yearSelect" class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
+      <div id="editorCard" class="hidden">
+        <div class="sticky top-16 z-20 bg-white rounded-xl shadow px-4 py-3 mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div class="flex items-center gap-2 text-sm">
+            <span class="text-gray-600">เวลาเรียนใน ปพ.1 เป็น</span>
+            <div id="unitToggle" class="inline-flex rounded-lg border border-gray-300 overflow-hidden">
+              <button type="button" data-unit="hours" class="px-3 py-1.5 text-sm">ชั่วโมง</button>
+              <button type="button" data-unit="credit" class="px-3 py-1.5 text-sm">หน่วยกิต</button>
+            </div>
           </div>
-          <div>
-            <label for="gradeSelect" class="block text-xs text-gray-500 mb-1">ชั้นที่เรียนในปีนั้น</label>
-            <select id="gradeSelect" class="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
-              <option>ป.1</option><option>ป.2</option><option>ป.3</option><option>ป.4</option><option>ป.5</option><option>ป.6</option>
-            </select>
-          </div>
-          <div class="flex flex-wrap gap-2 ml-auto">
-            <button id="copyOursBtn" type="button" class="flex items-center gap-2 bg-white border border-wprimary text-wprimary hover:bg-wprimary-light text-sm font-medium px-3 py-2 rounded-lg transition">
-              <i class="fa-solid fa-copy"></i>คัดลอกรายวิชาจากหลักสูตรของเรา
-            </button>
-            <button id="addRowBtn" type="button" class="flex items-center gap-2 bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 text-sm font-medium px-3 py-2 rounded-lg transition">
-              <i class="fa-solid fa-plus"></i>เพิ่มวิชา
-            </button>
-            <button id="saveBtn" type="button" class="flex items-center gap-2 bg-wprimary hover:bg-wprimary-dark text-white text-sm font-medium px-4 py-2 rounded-lg transition disabled:opacity-40">
-              <i class="fa-solid fa-floppy-disk"></i>บันทึกปีนี้
-            </button>
-          </div>
+          <p id="rowsHint" class="text-xs text-gray-500 flex-1 min-w-[180px]"></p>
+          <button id="saveBtn" type="button" class="flex items-center gap-2 bg-wprimary hover:bg-wprimary-dark text-white text-sm font-medium px-4 py-2 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <i class="fa-solid fa-floppy-disk"></i>บันทึกทุกปีที่แก้ไข
+          </button>
         </div>
-
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead class="bg-gray-50 text-gray-600 text-xs">
-              <tr>
-                <th class="px-2 py-2 text-left w-32">รหัสวิชา</th>
-                <th class="px-2 py-2 text-left">ชื่อวิชา</th>
-                <th class="px-2 py-2 text-left w-44">ประเภท</th>
-                <th class="px-2 py-2 text-center w-24">หน่วยกิต</th>
-                <th class="px-2 py-2 text-center w-24">ผลการเรียน</th>
-                <th class="px-2 py-2 text-center w-28">ที่มา</th>
-                <th class="px-2 py-2 w-10"></th>
-              </tr>
-            </thead>
-            <tbody id="rowsBody"></tbody>
-          </table>
+        <div class="bg-wprimary-light/40 border border-wprimary/20 rounded-lg p-3 text-xs text-gray-600 space-y-1 mb-4">
+          <p><i class="fa-solid fa-circle-info text-wprimary mr-1"></i>พิมพ์แล้วกด Enter ไปช่องถัดไป จบแถวแล้วขึ้นวิชาใหม่ให้เอง — กด Enter ที่ช่องรหัสว่าง = จบกลุ่มนั้น ไปกลุ่มถัดไป</p>
+          <p>ผลการเรียน: 0, 1, 1.5, 2, 2.5, 3, 3.5, 4 &nbsp;|&nbsp; กิจกรรม: ผ, มผ (กิจกรรมที่ไม่มีรหัสวิชา เว้นรหัสว่างได้) &nbsp;|&nbsp; 1 หน่วยกิต = 40 ชั่วโมง</p>
+          <p>การบันทึกจะแทนที่ผลของนักเรียนคนนี้เฉพาะปีที่แก้ไข ปีอื่นไม่ถูกแตะ &nbsp;|&nbsp; ขีดสีเหลืองหน้าแถว = วิชาที่ต่างจากหลักสูตรของเรา</p>
         </div>
-        <p id="rowsHint" class="text-xs text-gray-500 mt-3"></p>
+        <div id="yearCards" class="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start"></div>
       </div>
 
     </div>

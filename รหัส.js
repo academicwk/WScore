@@ -3676,22 +3676,17 @@ function handleGetHistoricalStudentPageData(body) {
   return { status: "success", data: data };
 }
 
-/**
- * body = { studentId, academicYearId, gradeLevel, rows: [{ subjectId, subjectName, subjectType, credit, grade }] }
- * แทนที่ผลทั้งหมดของนักเรียนคนนี้ในปีนี้ด้วย rows (rows ว่าง = ลบผลของปีนี้ทั้งหมด)
- */
-function handleSaveHistoricalStudentResults(body) {
+// ตรวจผลของนักเรียน 1 คน 1 ปี (ยังไม่เขียน) -> { error } หรือ { year, yearKey, gradeLevel, plan }
+// body = { academicYearId, gradeLevel, rows: [{ subjectId, subjectName, subjectType, credit, grade }] }
+function histStudentYearPlan_(body) {
   const info = curriculumYearInfo_(body.academicYearId);
-  if (!info.year) return { status: "error", message: "ไม่พบปีการศึกษาที่เลือก" };
+  if (!info.year) return { error: "ไม่พบปีการศึกษาที่เลือก" };
   const cur = info.years.find((y) => String(y.AcademicYearID) === String(info.currentYearId));
   if (!cur || !(Number(info.year.Year) < Number(cur.Year))) {
-    return { status: "error", message: "บันทึกผลย้อนหลังได้เฉพาะปีที่ผ่านมาแล้วเท่านั้น" };
+    return { error: "บันทึกผลย้อนหลังได้เฉพาะปีที่ผ่านมาแล้วเท่านั้น" };
   }
   const gradeLevel = String(body.gradeLevel || "").trim();
-  if (isNaN(histGradeNumber_(gradeLevel))) return { status: "error", message: "ระดับชั้นไม่ถูกต้อง" };
-  const stId = String(body.studentId || "").trim();
-  const student = getSheetData("Students").find((s) => String(s.StudentID) === stId);
-  if (!student) return { status: "error", message: "ไม่พบนักเรียน " + stId };
+  if (isNaN(histGradeNumber_(gradeLevel))) return { error: "ระดับชั้นไม่ถูกต้อง" };
   const rows = Array.isArray(body.rows) ? body.rows : [];
 
   const ours = {};
@@ -3740,7 +3735,31 @@ function handleSaveHistoricalStudentResults(body) {
     plan.push({ subjectId: subjectId, grade: g.value, custom: !sameAsOurs, subjectName: subjectName, subjectType: subjectType, credit: credit });
   });
   if (errors.length) {
-    return { status: "error", message: "ยังบันทึกไม่ได้ (" + errors.length + " จุด): " + errors.slice(0, 6).join(", ") + (errors.length > 6 ? " ..." : "") };
+    return { error: "ปี " + info.year.Year + " ยังบันทึกไม่ได้ (" + errors.length + " จุด): " + errors.slice(0, 6).join(", ") + (errors.length > 6 ? " ..." : "") };
+  }
+  return { year: info.year, yearKey: String(info.year.AcademicYearID).trim(), gradeLevel: gradeLevel, plan: plan };
+}
+
+/**
+ * บันทึกผลย้อนหลังรายคน หลายปีพร้อมกัน (28 ธ.ค. 2569)
+ * body = { studentId, years: [{ academicYearId, gradeLevel, rows }] } — รูปแบบเดิมปีเดียว { studentId, academicYearId, gradeLevel, rows } ยังใช้ได้
+ * แทนที่ผลทั้งหมดของนักเรียนคนนี้เฉพาะปีที่ส่งมา (rows ว่าง = ลบผลของปีนั้นทั้งหมด) ปีที่ไม่ได้ส่งมาไม่ถูกแตะ
+ * ตรวจครบทุกปีก่อน ถ้ามีปีใดผิด = ไม่เขียนเลย; เขียนแถวใหม่ก่อนแล้วค่อยลบแถวเดิม (ถ้าสะดุดกลางทาง ข้อมูลเดิมไม่หาย)
+ */
+function handleSaveHistoricalStudentResults(body) {
+  const stId = String(body.studentId || "").trim();
+  const student = getSheetData("Students").find((s) => String(s.StudentID) === stId);
+  if (!student) return { status: "error", message: "ไม่พบนักเรียน " + stId };
+  const requested = Array.isArray(body.years) ? body.years : [body];
+  if (requested.length === 0) return { status: "error", message: "ไม่มีข้อมูลให้บันทึก" };
+  const plans = [];
+  const yearSeen = {};
+  for (let k = 0; k < requested.length; k++) {
+    const p = histStudentYearPlan_(requested[k] || {});
+    if (p.error) return { status: "error", message: p.error };
+    if (yearSeen[p.yearKey]) return { status: "error", message: "ส่งปี " + p.year.Year + " มาซ้ำ" };
+    yearSeen[p.yearKey] = true;
+    plans.push(p);
   }
 
   const lock = LockService.getScriptLock();
@@ -3759,19 +3778,19 @@ function handleSaveHistoricalStudentResults(body) {
       return { status: "error", message: "ชีต " + HIST_SHEET + " ยังไม่มีคอลัมน์ " + missing.join(", ") + " กรุณาแจ้งผู้ดูแลระบบ (รัน Historical_2_AddSubjectType)" };
     }
     const width = headers.length;
-    const yearKey = String(info.year.AcademicYearID).trim();
 
     const deleteIdx = [];
     for (let i = 1; i < values.length; i++) {
-      if (String(values[i][col.StudentID]).trim() === stId && String(values[i][col.AcademicYearID]).trim() === yearKey) deleteIdx.push(i);
+      if (String(values[i][col.StudentID]).trim() === stId && yearSeen[String(values[i][col.AcademicYearID]).trim()]) deleteIdx.push(i);
     }
     const now = Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss");
-    const appendRows = plan.map((p) => {
+    const appendRows = [];
+    plans.forEach((y) => y.plan.forEach((p) => {
       const row = new Array(width).fill("");
-      row[col.HistoricalResultID] = yearKey + "-" + stId + "-" + p.subjectId;
+      row[col.HistoricalResultID] = y.yearKey + "-" + stId + "-" + p.subjectId;
       row[col.StudentID] = student.StudentID;
-      row[col.AcademicYearID] = info.year.AcademicYearID;
-      row[col.GradeLevel] = gradeLevel;
+      row[col.AcademicYearID] = y.year.AcademicYearID;
+      row[col.GradeLevel] = y.gradeLevel;
       row[col.SubjectID] = p.subjectId;
       row[col.Grade] = p.grade;
       if (p.custom) {
@@ -3782,9 +3801,14 @@ function handleSaveHistoricalStudentResults(body) {
       row[col.Source] = "รายคน";
       row[col.RecordedBy] = body.userId || "";
       row[col.RecordedAt] = now;
-      return row;
-    });
+      appendRows.push(row);
+    }));
 
+    // เขียนแถวใหม่ต่อท้ายก่อน แล้วค่อยลบแถวเดิม (แถวเดิมอยู่เหนือแถวใหม่เสมอ เลขแถวจึงไม่เลื่อน)
+    if (appendRows.length) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, appendRows.length, width).setValues(appendRows);
+      SpreadsheetApp.flush();
+    }
     if (deleteIdx.length) {
       const sorted = deleteIdx.sort((a, b) => b - a);
       let i = 0;
@@ -3799,19 +3823,17 @@ function handleSaveHistoricalStudentResults(body) {
         i += count;
       }
     }
-    if (appendRows.length) {
-      sheet.getRange(sheet.getLastRow() + 1, 1, appendRows.length, width).setValues(appendRows);
-    }
     if (deleteIdx.length || appendRows.length) invalidateSheetCache(HIST_SHEET);
 
-    const customCount = plan.filter((p) => p.custom).length;
+    let customCount = 0;
+    plans.forEach((y) => (customCount += y.plan.filter((p) => p.custom).length));
     return {
       status: "success",
       message:
-        "บันทึกผลปี " + info.year.Year + " ชั้น " + gradeLevel + " ของ " + stId + " แล้ว: " + plan.length + " วิชา" +
-        (customCount ? " (วิชาตามโรงเรียนเดิม " + customCount + " วิชา)" : "") +
+        "บันทึกผลของ " + stId + " แล้ว: " + plans.map((y) => "ปี " + y.year.Year + " (" + y.gradeLevel + ") " + y.plan.length + " วิชา").join(", ") +
+        (customCount ? " — วิชาตามโรงเรียนเดิม " + customCount + " วิชา" : "") +
         (deleteIdx.length ? " — แทนที่ผลเดิม " + deleteIdx.length + " แถว" : ""),
-      data: { saved: plan.length, custom: customCount, replaced: deleteIdx.length },
+      data: { saved: appendRows.length, custom: customCount, replaced: deleteIdx.length },
     };
   } finally {
     lock.releaseLock();
