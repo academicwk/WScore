@@ -29,7 +29,6 @@ document.addEventListener("DOMContentLoaded", function () {
   });
   document.getElementById("bf-room").addEventListener("change", bfRender);
   document.getElementById("bf-save").addEventListener("click", bfSave);
-  document.querySelectorAll("[data-bf-fill]").forEach((b) => b.addEventListener("click", () => bfFillBlank(b.dataset.bfFill)));
 
   document.querySelectorAll("[data-bf-dash]").forEach((b) => b.addEventListener("click", () => bfDashAll(b.dataset.bfDash)));
 
@@ -308,36 +307,6 @@ function bfPaste(e) {
     })
   );
   Swal.fire({ toast: true, position: "top-end", icon: over ? "warning" : "info", title: `วางแล้ว ${filled} ช่อง${over ? ` (เกินตาราง ${over} ช่อง ไม่ได้วาง)` : ""}`, showConfirmButton: false, timer: 2500 });
-}
-
-// ตัวช่วย: ใส่ค่าเดียวกันในช่องที่ยังว่าง/วันที่ผิดรูปแบบ ของห้องหรือชั้นที่แสดงอยู่ (ยังไม่บันทึก แก้รายคนต่อได้)
-async function bfFillBlank(key) {
-  if (!bfData) return;
-  const f = BF_FIELDS.find((x) => x.key === key);
-  const targets = Array.from(document.querySelectorAll(`#bf-body input[data-f="${key}"]`)).filter(
-    (i) => ["", "-"].indexOf(i.value.trim()) !== -1 || (key === "admissionDate" && bfParse(key, i.value).error)
-  );
-  if (!targets.length) {
-    Swal.fire({ icon: "info", title: `${f.label}ไม่มีช่องว่าง`, confirmButtonColor: "#268244" });
-    return;
-  }
-  const r = await Swal.fire({
-    title: `เติม${f.label}`,
-    text: `ใส่ค่านี้ในช่องที่ยังไม่มีข้อมูล ${targets.length} คน (ยังไม่บันทึก แก้รายคนต่อได้)`,
-    input: "text",
-    inputPlaceholder: key === "admissionDate" ? "เช่น 16/05/2569" : key === "lastGradeLevel" ? "เช่น อ.3" : "",
-    showCancelButton: true,
-    confirmButtonText: "เติม",
-    cancelButtonText: "ยกเลิก",
-    confirmButtonColor: "#268244",
-    inputValidator: (v) => (!String(v).trim() ? "กรุณากรอกข้อมูล" : bfParse(key, v).error || undefined),
-  });
-  if (!r.isConfirmed) return;
-  const text = bfShow(key, bfParse(key, r.value).value);
-  targets.forEach((i) => {
-    i.value = text;
-    bfSet(i, text);
-  });
 }
 
 // ใส่ "-" ให้ทุกคนที่แสดงอยู่ (แทนค่าเดิมด้วย) ยังไม่บันทึก แก้รายคนต่อได้
