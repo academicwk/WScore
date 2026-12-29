@@ -144,7 +144,8 @@ function pp1Render() {
         const id = pp1Esc(s.studentId);
         const ready = s.problems.length
           ? s.problems.map((p) => `<span class="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-xs mr-1 mb-0.5">${pp1Esc(p)}</span>`).join("")
-          : '<span class="text-xs text-green-700"><i class="fa-solid fa-circle-check mr-1"></i>พร้อม</span>';
+          : '<span class="text-xs text-green-700 mr-1"><i class="fa-solid fa-circle-check mr-1"></i>พร้อม</span>';
+        const notes = (s.notes || []).map((p) => `<span class="inline-block px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-xs mr-1 mb-0.5">${pp1Esc(p)}</span>`).join("");
         const no = issued
           ? `<span class="text-xs text-blue-700"><i class="fa-solid fa-stamp mr-1"></i>ออกแล้ว ${pp1Esc(issued.setNo)} / ${pp1Esc(issued.docNo)}</span>`
           : issue
@@ -156,7 +157,7 @@ function pp1Render() {
           <td class="px-3 py-2">${id}</td>
           <td class="px-3 py-2">${pp1Esc(s.fullName)}</td>
           <td class="px-3 py-2 text-center">${pp1Esc(s.gpa || "-")}</td>
-          <td class="px-3 py-2">${ready}</td>
+          <td class="px-3 py-2">${ready}${notes}</td>
           <td class="px-3 py-2">${no}</td>
         </tr>`;
       })

@@ -11499,18 +11499,23 @@ function buildPp1Data_(ctx, studentId) {
     };
   });
 
+  // ปีที่ไม่มีผลการเรียนเลย (ย้ายเข้ามาทีหลัง) = เว้นว่างทั้งปี รวมกิจกรรมที่เคยใส่ "ผ" รอไว้ และไม่กันการออก (ผู้ใช้สั่ง 29 ธ.ค. 2569)
+  years.forEach((y) => {
+    if (missingYears.indexOf("ป." + y.gradeNumber) !== -1) y.basic = y.extra = y.activities = [];
+  });
+
   const all = [];
   years.forEach((y) => y.basic.concat(y.extra).forEach((r) => all.push({ gn: y.gradeNumber, r: r })));
-  const blankPast = all.filter((x) => x.gn < 6 && x.r.gradeNum === null && missingYears.indexOf("ป." + x.gn) === -1);
+  const blankPast = all.filter((x) => x.gn < 6 && x.r.gradeNum === null);
   const blankNow = all.filter((x) => x.gn === 6 && x.r.gradeNum === null);
   const failed = all.filter((x) => x.r.gradeNum !== null && x.r.gradeNum < 1);
   const acts = [];
   years.forEach((y) => y.activities.forEach((a) => acts.push(a.result)));
-  const actYearsMissing = years.filter((y) => !y.activities.length).map((y) => "ป." + y.gradeNumber);
+  const actYearsMissing = years.filter((y) => !y.activities.length && missingYears.indexOf("ป." + y.gradeNumber) === -1).map((y) => "ป." + y.gradeNumber);
   const ev = pt06YearEvaluation_(ctx.currentYearId, sid);
 
   const summary = {
-    subjects: failed.length ? "ไม่ผ่าน" : missingYears.length || blankPast.length || blankNow.length || !all.length ? "" : "ผ่าน",
+    subjects: failed.length ? "ไม่ผ่าน" : blankPast.length || blankNow.length || !all.length ? "" : "ผ่าน",
     readThink: ev.readThink || "",
     characteristics: ev.characteristics || "",
     activities: acts.indexOf("มผ") !== -1 ? "ไม่ผ่าน" : actYearsMissing.length || acts.some((a) => a !== "ผ") ? "" : "ผ่าน",
@@ -11550,7 +11555,6 @@ function buildPp1Data_(ctx, studentId) {
   if (!student.motherName) lack.push("ชื่อมารดา");
   if (!student.admissionDate) lack.push("วันเข้าเรียน");
   if (lack.length) problems.push("ขาด " + lack.join("/"));
-  if (missingYears.length) problems.push("ไม่มีผล " + missingYears.join("/"));
   if (blankPast.length) problems.push("เกรดว่าง " + Array.from(new Set(blankPast.map((x) => "ป." + x.gn))).join("/") + " " + blankPast.length + " วิชา");
   if (blankNow.length) problems.push("ป.6 ยังไม่มีเกรด " + blankNow.length + " วิชา");
   if (failed.length) problems.push("ได้ 0: " + failed.map((x) => x.r.subjectId).join("/"));
@@ -11577,6 +11581,7 @@ function buildPp1Data_(ctx, studentId) {
     groups: PT01_GROUPS.map((g) => ({ label: g.label, ...pt01Avg_(upper.filter((r) => pt01GroupKey_(r) === g.key)) })),
     overall: pt01Avg_(upper),
     problems: problems,
+    notes: missingYears.length ? ["เว้นว่าง " + missingYears.join("/") + " (ไม่มีผล)"] : [], // แจ้งให้ทราบ ไม่กันการออก
     overflow: overflow,
   };
 }
@@ -11601,6 +11606,7 @@ function handleGetPp1PageData() {
       fullName: d.student.fullName,
       gpa: d.overall.gpa === null ? "" : d.overall.gpa.toFixed(2),
       problems: d.problems.concat(d.overflow),
+      notes: d.notes,
     });
   });
   classes.forEach((c) => c.students.sort((a, b) => a.studentNumber - b.studentNumber));

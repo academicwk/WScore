@@ -187,9 +187,9 @@ function pp1Release_(ids) {
 
 // ---------- ใส่ข้อมูลลงแม่แบบ ----------
 const PP1_COLS = [[0, 10, 12], [14, 24, 26], [28, 38, 40]]; // ชื่อ, เวลา, ผล (0-based) ของคอลัมน์ปีซ้าย/กลาง/ขวา
-const PP1_NAME_PX = 180; // ความกว้างช่องชื่อวิชา (10 คอลัมน์ x 18px)
 
-function fillPp1Page1_(sh, d) {
+// style = { size, namePx } อ่านจากแม่แบบ: ขนาดอักษรช่อง A19 = ขนาดของรายวิชาทั้งตาราง, ความกว้างคอลัมน์ A-J = ช่องชื่อวิชา
+function fillPp1Page1_(sh, d, style) {
   const s = d.student;
   const put = (a1, v) => sh.getRange(a1).setValue(v);
   put("F10", s.admissionDate || "-");
@@ -217,7 +217,7 @@ function fillPp1Page1_(sh, d) {
   const weights = [];
   for (let r = 0; r < nRows; r++) {
     vals.push(new Array(42).fill(""));
-    sizes.push(new Array(42).fill(9));
+    sizes.push(new Array(42).fill(style.size));
     weights.push(new Array(42).fill("normal"));
   }
   d.years.forEach((y, i) => {
@@ -235,7 +235,7 @@ function fillPp1Page1_(sh, d) {
       g[1].forEach((q) => {
         const t = q.subjectId + " " + q.subjectName;
         vals[r][c[0]] = t;
-        sizes[r][c[0]] = pt01FitSize_(t, PP1_NAME_PX, 9, 6);
+        sizes[r][c[0]] = pt01FitSize_(t, style.namePx, style.size, Math.min(6, style.size));
         vals[r][c[1]] = String(q.hours);
         vals[r][c[2]] = q.grade;
         r++;
@@ -364,6 +364,9 @@ function handleGeneratePp1Report(body) {
     copyFile = DriveApp.getFileById(PP1_TEMPLATE_FILE_ID).makeCopy(fileName, folder);
     const ss = SpreadsheetApp.openById(copyFile.getId());
     const base = ss.getSheets().slice(0, 2);
+    let namePx = 0;
+    for (let c = 1; c <= 10; c++) namePx += base[0].getColumnWidth(c);
+    const style = { size: base[0].getRange("A19").getFontSize() || 9, namePx: namePx };
     const pairs = entries.map((en, i) => (i === 0 ? base : [base[0].copyTo(ss).setName("p1_" + (i + 1)), base[1].copyTo(ss).setName("p2_" + (i + 1))]));
     const opts = {
       draft: mode === "draft",
@@ -371,7 +374,7 @@ function handleGeneratePp1Report(body) {
       leaveDate: leaveDate ? pt01ThaiDate_(leaveDate) : "",
     };
     pairs.forEach((p, i) => {
-      fillPp1Page1_(p[0], entries[i].data);
+      fillPp1Page1_(p[0], entries[i].data, style);
       fillPp1Page2_(p[1], entries[i].data, opts);
     });
     SpreadsheetApp.flush();
