@@ -3,7 +3,7 @@
 // ข้อมูลรายคนคำนวณใน รหัส.js (buildPp1Data_) ไฟล์นี้ใส่ลงแม่แบบ ออก PDF และดูแลทะเบียน Pp1Issues
 // แม่แบบจัดหน้าเองใน Google ชีต (2 แท็บ = 2 หน้า) โค้ดใส่ข้อมูลอย่างเดียว ห้ามแทรก/ลบแถวหรือคอลัมน์ในแม่แบบ
 // =====================================================================
-const PP1_TEMPLATE_FILE_ID = "1jPpe8oRbqTgVg3zRXQzu_bmoz1DXmkm84142Xh0FVLw";
+const PP1_TEMPLATE_FILE_ID = "1SC_uqyHyFRMG71ZueEKI38-LIt7VuD7CNlTixlQ3RW4";
 const PP1_LOG_SHEET = "Pp1Issues";
 const PP1_LOG_HEADERS = [
   "IssueID", "SetNo", "DocNo", "StudentID", "StudentName", "ClassID", "GradeLevel", "AcademicYearID",
@@ -217,7 +217,7 @@ function fillPp1Page1_(sh, d) {
   const weights = [];
   for (let r = 0; r < nRows; r++) {
     vals.push(new Array(42).fill(""));
-    sizes.push(new Array(42).fill(7.5));
+    sizes.push(new Array(42).fill(9));
     weights.push(new Array(42).fill("normal"));
   }
   d.years.forEach((y, i) => {
@@ -235,7 +235,7 @@ function fillPp1Page1_(sh, d) {
       g[1].forEach((q) => {
         const t = q.subjectId + " " + q.subjectName;
         vals[r][c[0]] = t;
-        sizes[r][c[0]] = pt01FitSize_(t, PP1_NAME_PX / 1.333, 7.5, 5);
+        sizes[r][c[0]] = pt01FitSize_(t, PP1_NAME_PX, 9, 6);
         vals[r][c[1]] = String(q.hours);
         vals[r][c[2]] = q.grade;
         r++;

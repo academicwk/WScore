@@ -11561,12 +11561,12 @@ function buildPp1Data_(ctx, studentId) {
     else if (summary[p[0]] === "ไม่ผ่าน") problems.push(p[1] + "ไม่ผ่าน");
   });
 
-  // จำนวนแถวที่แม่แบบรับได้: ป.1-3 = 20, ป.4-5 = 22, ป.6 = 19 (ช่องขวาล่างเป็นที่ลงนาม); กิจกรรม ป.1-3 = 5, ป.4-6 = 6
+  // จำนวนแถวที่แม่แบบรับได้: ป.1-3 = 20, ป.4-5 = 22, ป.6 = 19 (ช่องขวาล่างเป็นที่ลงนาม); กิจกรรมปีละ 5
   const overflow = [];
   years.forEach((y, i) => {
     const n = 1 + (y.basic.length ? y.basic.length + 1 : 0) + (y.extra.length ? y.extra.length + 1 : 0);
     if (n > (i < 3 ? 20 : i < 5 ? 22 : 19)) overflow.push("ป." + y.gradeNumber + " มีวิชามากกว่าช่องในแบบฟอร์ม");
-    if (y.activities.length > (i < 3 ? 5 : 6)) overflow.push("ป." + y.gradeNumber + " มีกิจกรรมมากกว่าช่องในแบบฟอร์ม");
+    if (y.activities.length > 5) overflow.push("ป." + y.gradeNumber + " มีกิจกรรมมากกว่าช่องในแบบฟอร์ม");
   });
 
   const upper = all.filter((x) => x.gn >= 4).map((x) => x.r);
