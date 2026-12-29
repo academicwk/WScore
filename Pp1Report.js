@@ -188,7 +188,129 @@ function pp1Release_(ids) {
 // ---------- ใส่ข้อมูลลงแม่แบบ ----------
 const PP1_COLS = [[0, 10, 12], [14, 24, 26], [28, 38, 40]]; // ชื่อ, เวลา, ผล (0-based) ของคอลัมน์ปีซ้าย/กลาง/ขวา
 
-// style = { size, namePx } อ่านจากแม่แบบ: ขนาดอักษรช่อง A19 = ขนาดของรายวิชาทั้งตาราง, ความกว้างคอลัมน์ A-J = ช่องชื่อวิชา
+// ---------- ตัดชื่อวิชายาวขึ้นแถวใหม่ (29 ธ.ค. 2569) ----------
+// ความกว้างตัวอักษร Sarabun (1/1000 em): ASCII 32-126 และไทย 0E01-0E5B (สระ/วรรณยุกต์ลอย = 0)
+const PP1_W_ASCII = [243,237,354,686,529,903,668,192,318,318,448,607,252,340,252,415,550,550,550,550,550,550,550,550,550,550,252,252,607,607,607,454,795,596,589,585,623,552,550,636,678,292,440,605,548,798,682,661,573,661,581,529,558,657,602,831,605,573,567,308,382,308,585,323,400,514,542,473,542,518,331,541,558,245,247,487,291,839,549,557,545,545,350,416,377,552,479,668,460,462,451,320,242,320,607];
+const PP1_W_THAI = [576,594,606,603,607,638,454,556,570,606,616,807,830,612,612,539,708,831,831,592,607,581,657,542,637,645,655,622,622,720,720,616,614,572,484,581,580,612,512,602,677,580,636,720,587,565,546,534,0,485,485,0,0,0,0,0,0,0,0,0,0,0,589,310,579,379,378,390,293,621,0,0,0,0,0,0,0,0,621,660,676,685,694,678,678,675,744,674,692,767,1020];
+const PP1_PX_PER_PT = 0.811; // วัดจาก PDF จริงที่ Google ชีตส่งออก
+const PP1_ROW_PER_PT = 16 / 11; // แถว 16px ใช้ได้ไม่เกิน 11pt ถ้าใหญ่กว่านี้ Google ตัดสระล่าง (ุ ู) ทิ้ง
+
+// คำที่ห้ามตัดกลาง (ไม่พบในรายการ = ไม่ตัดในช่วงนั้น)
+const PP1_WORDS = (
+  "กล้า กับ การ กิจกรรม กีฬา ของ ขั้น ขั้นสูง คณิตศาสตร์ ความ ความเป็นเลิศ คำ คำนวณ คอมพิวเตอร์ คิด คิดเลขเร็ว คุณธรรม ค้นคว้า โครงงาน งาน จริยธรรม จริยศึกษา จีน ชาติ ชีวิต ชุมนุม ชุมชน " +
+  "ซอฟต์แวร์ ฐาน ดนตรี ดวง ดาว ดิจิทัล ดื่ม ด้าน ตรี ต้าน ถิ่น ทักษะ ทักษะการ ทัศนศิลป์ ทาง ที่ ทุจริต ท้อง ท้องถิ่น ธนบุรี ธรรม ธรรมศึกษา นคร นัก นักพัฒนา นาฏศิลป์ นารี นำ น้ำ บรรพบุรุษ บุคคล บูรพา บูรพาศึกษา " +
+  "ประดิษฐ์ ประยุกต์ ประวัติศาสตร์ ประเทศไทย ป้องกัน ปัญญา ปัญญาประดิษฐ์ ผู้ ผู้กล้า ผู้นำ พลศึกษา พลเมือง พลเมืองไทย พอ พอเพียง พัฒนา พิธี พิมพ์ พื้น พื้นฐาน พุทธ พูด ฟัง ภาพ ภาษา ภาษาไทย ภาษาจีน ภาษาอังกฤษ ภาษาถิ่น ภูมิปัญญา ภูมิศาสตร์ " +
+  "มนุษย์ มัธยมศึกษา มัลติมีเดีย มือ ยนต์ ระบบ ระยอง ระยองศึกษา รัตนโกสินทร์ รักษ์ รุ่ง รู้ ลูก ลูกเสือ วัฒนธรรม วัฒน์ วิทยาการ วิทยาศาสตร์ วิถี วีรกรรม ว่าย ศัพท์ ศาสนา ศิลปะ ศึกษา สนทนา สรภัญญะ สร้าง สร้างสรรค์ สอง สังคม สังคมศึกษา สากล " +
+  "สาธารณประโยชน์ สาม สามารถ สำคัญ สำรอง สิ่ง สิ่งแวดล้อม สืบสาน สื่อ สื่อสาร สุขภาพ สุขศึกษา สุจริต สุโขทัย สูง หนึ่ง หน้าที่ หน้าที่พลเมือง หลักสูตร หุ่น หุ่นยนต์ อภิวัฒน์ อยุธยา อรุณ อรุณรุ่ง อังกฤษ อัจฉริยภาพ อาชีพ อาเซียน อาหาร อิสระ อ่าน " +
+  "เกษตร เขียน เครื่อง เตรียม เทคโนโลยี เนตร เปิด เป็น เพิ่ม เพิ่มเติม เพียง เพื่อ เมือง เรา เรียน เรียนรู้ การเรียนรู้ เรื่อง เร็ว เลข เลิศ เศรษฐกิจ เศรษฐกิจพอเพียง เสริม เสียง เสือ เอก แนะแนว และ แวดล้อม โท โลก ใช้ ใน ไทย ไวยากรณ์ การงาน การงานอาชีพ"
+).split(" ").reduce((o, w) => { o[w] = true; return o; }, {});
+const PP1_BREAK_BEFORE = /^(เพื่อ|และ|เตรียม|ใน|ของ|สำหรับ|เศรษฐกิจ|for |in |of |and |around |with |to |\()/i;
+
+function pp1Em_(t) {
+  let w = 0;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    if (c === 160) w += PP1_W_ASCII[0];
+    else if (c >= 32 && c < 127) w += PP1_W_ASCII[c - 32];
+    else if (c >= 0x0e01 && c <= 0x0e5b) w += PP1_W_THAI[c - 0x0e01];
+    else w += 600;
+  }
+  return w / 1000;
+}
+
+// ตำแหน่งที่ตัดได้: หลังช่องว่าง และรอยต่อระหว่างคำไทยที่รู้จักทั้งสองฝั่ง (เลือกการแบ่งที่ใช้คำน้อยสุด = คำยาวสุด)
+function pp1Breaks_(t) {
+  const n = t.length;
+  const best = [{ cost: 0, prev: -1, known: true }];
+  const isThai = (ch) => ch >= "\u0e01" && ch <= "\u0e5b";
+  for (let i = 0; i < n; i++) {
+    if (!best[i]) continue;
+    const relax = (j, cost, known) => {
+      if (!best[j] || best[j].cost > best[i].cost + cost) best[j] = { cost: best[i].cost + cost, prev: i, known: known };
+    };
+    relax(i + 1, 10, false);
+    if (isThai(t[i])) for (let j = i + 2; j <= Math.min(n, i + 20); j++) if (PP1_WORDS[t.slice(i, j)]) relax(j, 1, true);
+  }
+  const out = {};
+  for (let j = n; j > 0; j = best[j].prev) {
+    const i = best[j].prev;
+    if (i > 0 && best[j].known && best[i].known) out[i] = true;
+  }
+  for (let i = 1; i < n; i++) if (t[i - 1] === " ") out[i] = true;
+  return Object.keys(out).map(Number).sort((a, b) => a - b);
+}
+
+// คืนบรรทัดของรายวิชา 1 วิชา บรรทัดถัดไปย่อหน้าให้ตรงกับต้นชื่อวิชา; limit = ความกว้างช่องหน่วย em
+function pp1WrapSubject_(code, name, limit) {
+  const head = code + "\u00a0";
+  if (pp1Em_(head + name) <= limit) return [head + name];
+  const indent = "\u00a0".repeat(Math.round(pp1Em_(head) / pp1Em_("\u00a0")));
+  const room = [limit - pp1Em_(head), limit - pp1Em_(indent)];
+  const lines = [];
+  let rest = name;
+  while (rest) {
+    const max = room[lines.length ? 1 : 0];
+    if (pp1Em_(rest) <= max) {
+      lines.push(rest);
+      break;
+    }
+    const cuts = pp1Breaks_(rest).filter((i) => pp1Em_(rest.slice(0, i).trim()) <= max);
+    let cut = 0;
+    if (cuts.length) {
+      // เลือกจุดที่ส่วนเหลือลงได้ในบรรทัดเดียวก่อน แล้วชอบจุดหน้า เพื่อ/และ/ช่องว่าง และสองบรรทัดยาวใกล้กัน
+      const fits = cuts.filter((i) => pp1Em_(rest.slice(i)) <= room[1]);
+      if (fits.length) {
+        const score = (i) => (PP1_BREAK_BEFORE.test(rest.slice(i)) ? 0 : 0.5) + Math.abs(pp1Em_(rest.slice(0, i)) - pp1Em_(rest.slice(i))) / max;
+        cut = fits.reduce((a, b) => (score(b) < score(a) ? b : a));
+      } else cut = cuts[cuts.length - 1];
+    } else {
+      // ไม่รู้จักคำเลย: ตัดตามความกว้าง แต่ไม่แยกสระ/วรรณยุกต์ออกจากพยัญชนะ
+      for (let i = 1; i < rest.length && pp1Em_(rest.slice(0, i)) <= max; i++) {
+        if (!/[\u0e30-\u0e3a\u0e45-\u0e4e]/.test(rest[i]) && !/[\u0e40-\u0e44]/.test(rest[i - 1])) cut = i;
+      }
+      if (!cut) cut = 1;
+    }
+    lines.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  return lines.map((l, i) => (i ? indent : head) + l);
+}
+
+// ลำดับแถวของ 1 ชั้นปี
+function pp1YearLines_(y, limit) {
+  const out = [{ t: "ปีการศึกษา " + (y.year || "-") + " ชั้นประถมศึกษาปีที่ " + y.gradeNumber, bold: true }];
+  [["รายวิชาพื้นฐาน", y.basic], ["รายวิชาเพิ่มเติม", y.extra]].forEach((g) => {
+    if (!g[1].length) return;
+    out.push({ t: g[0], bold: true });
+    g[1].forEach((q) =>
+      pp1WrapSubject_(q.subjectId, q.subjectName, limit).forEach((t, i) => out.push(i ? { t: t } : { t: t, hours: String(q.hours), grade: q.grade }))
+    );
+  });
+  return out;
+}
+
+const PP1_FIRST_ROW = 17; // แถวแรกของตารางรายวิชา
+const PP1_LAST_ROW = 55; // แถวสุดท้ายของช่อง ป.6 (ใต้ลงไปเป็นที่ลงนาม)
+const PP1_LAST_ROW_LEFT = 58; // ช่อง ป.4-5 ใช้ได้ถึงแถวนี้
+const PP1_SECOND_ROW = 37; // แถวเริ่มปกติของ ป.4-6
+
+/**
+ * จัดแถวทั้ง 6 ชั้นปีให้พอดีฟอร์มเดิม (ไม่เปลี่ยนจำนวน/ความสูงแถว): ใช้ช่องว่างระหว่าง ป.1-3 กับ ป.4-6 รับแถวที่เพิ่ม
+ * ถ้ายังไม่พอค่อยลดขนาดอักษรทั้งตารางทีละ 0.5
+ */
+function pp1Layout_(years, style) {
+  for (let size = style.size; size >= 6; size -= 0.5) {
+    const limit = ((style.namePx - 6) / (PP1_PX_PER_PT * size)) * 0.98;
+    const cols = years.map((y) => pp1YearLines_(y, limit));
+    const top = Math.max(cols[0].length, cols[1].length, cols[2].length);
+    const latest = Math.min(PP1_LAST_ROW - cols[5].length + 1, PP1_LAST_ROW_LEFT - Math.max(cols[3].length, cols[4].length) + 1);
+    const start = Math.min(PP1_SECOND_ROW, latest);
+    if (start >= PP1_FIRST_ROW + top) return { size: size, cols: cols, start: start };
+  }
+  return null;
+}
+
+// style = { size, namePx } อ่านจากแม่แบบ: ขนาดอักษรช่อง A19 = ขนาดของรายวิชาทั้งตาราง (ไม่เกินที่ความสูงแถวรับได้), ความกว้างคอลัมน์ A-J = ช่องชื่อวิชา
 function fillPp1Page1_(sh, d, style) {
   const s = d.student;
   const put = (a1, v) => sh.getRange(a1).setValue(v);
@@ -209,37 +331,34 @@ function fillPp1Page1_(sh, d, style) {
   put("AC12", s.fatherName || "-");
   put("AC13", s.motherName || "-");
 
+  const lay = pp1Layout_(d.years, style);
+  if (!lay) throw new Error(s.studentId + " มีรายวิชามากเกินช่องในแบบฟอร์ม");
+
   // ตารางรายวิชา แถว 17-58 เขียนครั้งเดียว (ค่า + ขนาด + ตัวหนา)
-  const first = 17;
+  const first = PP1_FIRST_ROW;
   const nRows = 42;
   const vals = [];
   const sizes = [];
   const weights = [];
   for (let r = 0; r < nRows; r++) {
     vals.push(new Array(42).fill(""));
-    sizes.push(new Array(42).fill(style.size));
+    sizes.push(new Array(42).fill(lay.size));
     weights.push(new Array(42).fill("normal"));
   }
-  d.years.forEach((y, i) => {
+  lay.cols.forEach((lines, i) => {
     const c = PP1_COLS[i % 3];
-    let r = (i < 3 ? 17 : 37) - first;
-    const head = (t) => {
-      vals[r][c[0]] = t;
-      weights[r][c[0]] = "bold";
-      r++;
-    };
-    head("ปีการศึกษา " + (y.year || "-") + " ชั้นประถมศึกษาปีที่ " + y.gradeNumber);
-    [["รายวิชาพื้นฐาน", y.basic], ["รายวิชาเพิ่มเติม", y.extra]].forEach((g) => {
-      if (!g[1].length) return;
-      head(g[0]);
-      g[1].forEach((q) => {
-        const t = q.subjectId + " " + q.subjectName;
-        vals[r][c[0]] = t;
-        sizes[r][c[0]] = pt01FitSize_(t, style.namePx, style.size, Math.min(6, style.size));
-        vals[r][c[1]] = String(q.hours);
-        vals[r][c[2]] = q.grade;
-        r++;
-      });
+    lines.forEach((ln, k) => {
+      const r = (i < 3 ? PP1_FIRST_ROW : lay.start) - first + k;
+      vals[r][c[0]] = ln.t;
+      if (ln.bold) {
+        weights[r][c[0]] = "bold";
+        // หัวข้อปีเป็นตัวหนา กว้างกว่าปกติราว 6% ย่อเฉพาะบรรทัดนี้ถ้าเกินช่อง
+        sizes[r][c[0]] = Math.min(lay.size, Math.floor(((style.namePx - 6) / (PP1_PX_PER_PT * pp1Em_(ln.t) * 1.06)) * 2) / 2);
+      }
+      if (ln.hours !== undefined) {
+        vals[r][c[1]] = ln.hours;
+        vals[r][c[2]] = ln.grade;
+      }
     });
   });
   // แถว 56-58 ช่องขวาเป็นพื้นที่ลงนาม จึงเขียนเฉพาะ 28 คอลัมน์ซ้าย
@@ -252,7 +371,7 @@ function fillPp1Page1_(sh, d, style) {
   block(56, 3, 28);
 }
 
-function fillPp1Page2_(sh, d, opts) {
+function fillPp1Page2_(sh, d, opts, style) {
   // กิจกรรมพัฒนาผู้เรียน แถว 5-17 (ป.1-3 เริ่มแถว 5, ป.4-6 เริ่มแถว 11)
   const vals = [];
   const weights = [];
@@ -272,7 +391,7 @@ function fillPp1Page2_(sh, d, opts) {
       vals[r][c[2]] = a.result;
     });
   });
-  sh.getRange(5, 1, 13, 42).setValues(vals).setFontWeights(weights);
+  sh.getRange(5, 1, 13, 42).setValues(vals).setFontWeights(weights).setFontSize(style.activitySize);
 
   const put = (a1, v) => sh.getRange(a1).setValue(v);
   const judge = (v) => (!v ? "" : v === "ไม่ผ่าน" ? "ไม่ผ่าน" : "ผ่าน");
@@ -366,7 +485,14 @@ function handleGeneratePp1Report(body) {
     const base = ss.getSheets().slice(0, 2);
     let namePx = 0;
     for (let c = 1; c <= 10; c++) namePx += base[0].getColumnWidth(c);
-    const style = { size: base[0].getRange("A19").getFontSize() || 9, namePx: namePx };
+    let rowPx = 99;
+    for (let r = PP1_FIRST_ROW; r <= PP1_LAST_ROW; r++) rowPx = Math.min(rowPx, base[0].getRowHeight(r));
+    const cap = (px) => Math.floor((px / PP1_ROW_PER_PT) * 2 + 0.001) / 2;
+    const style = {
+      size: Math.min(base[0].getRange("A19").getFontSize() || 9, cap(rowPx)),
+      namePx: namePx,
+      activitySize: Math.min(base[1].getRange("A6").getFontSize() || 9, cap(base[1].getRowHeight(6))),
+    };
     const pairs = entries.map((en, i) => (i === 0 ? base : [base[0].copyTo(ss).setName("p1_" + (i + 1)), base[1].copyTo(ss).setName("p2_" + (i + 1))]));
     const opts = {
       draft: mode === "draft",
@@ -375,7 +501,7 @@ function handleGeneratePp1Report(body) {
     };
     pairs.forEach((p, i) => {
       fillPp1Page1_(p[0], entries[i].data, style);
-      fillPp1Page2_(p[1], entries[i].data, opts);
+      fillPp1Page2_(p[1], entries[i].data, opts, style);
     });
     SpreadsheetApp.flush();
     const url =
