@@ -287,6 +287,10 @@ function setStatusFilter(value) {
   applyFilters();
 }
 
+function hasNationalityColumn() {
+  return allStudents.length > 0 && Object.prototype.hasOwnProperty.call(allStudents[0], "Nationality");
+}
+
 function openStudentModal(mode, data) {
   document.getElementById("studentForm").reset();
   document.getElementById("f-isEdit").value = mode === "edit" ? "1" : "0";
@@ -301,6 +305,7 @@ function openStudentModal(mode, data) {
     document.getElementById("f-lastName").value = data.LastName;
     document.getElementById("f-birthDate").value = formatDateForInput(data.BirthDate);
     document.getElementById("f-religion").value = data.Religion || "";
+    document.getElementById("f-nationality").value = data.Nationality || "";
     document.getElementById("f-fatherName").value = data.FatherName || "";
     document.getElementById("f-motherName").value = data.MotherName || "";
     document.getElementById("f-previousSchool").value = data.PreviousSchool || "";
@@ -310,7 +315,13 @@ function openStudentModal(mode, data) {
     document.getElementById("f-admissionDate").value = formatDateForInput(data.AdmissionDate);
   } else {
     document.getElementById("f-prefixName").value = "เด็กชาย";
+    document.getElementById("f-nationality").value = "ไทย";
   }
+
+  // ช่องสัญชาติแสดงเมื่อชีตมีคอลัมน์ Nationality แล้วเท่านั้น (29 ธ.ค. 2569)
+  const hasNat = hasNationalityColumn();
+  document.getElementById("nationalityBox").classList.toggle("hidden", !hasNat);
+  document.getElementById("personalGrid").className = "grid gap-3 " + (hasNat ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3");
 
   updateGenderFromPrefix();
 
@@ -341,6 +352,7 @@ async function handleSubmitStudent(e) {
     gender: document.getElementById("f-gender").value,
     birthDate: document.getElementById("f-birthDate").value,
     religion: document.getElementById("f-religion").value.trim(),
+    nationality: hasNationalityColumn() ? document.getElementById("f-nationality").value.trim() : undefined,
     fatherName: document.getElementById("f-fatherName").value.trim(),
     motherName: document.getElementById("f-motherName").value.trim(),
     previousSchool: document.getElementById("f-previousSchool").value.trim(),

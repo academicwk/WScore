@@ -3866,6 +3866,25 @@ function handleGetStudents() {
   return { status: "success", data: students };
 }
 
+// ===== สัญชาติ (29 ธ.ค. 2569) — คอลัมน์ Nationality ต่อท้ายชีต Students สร้างด้วย Students_2_AddNationality (CurriculumSetup.js) =====
+// คืนเลขคอลัมน์ (1-based) หรือ 0 ถ้าชีตยังไม่มีคอลัมน์นี้ (ระบบทำงานเหมือนเดิมทุกอย่าง)
+function studentNationalityCol_(sheet) {
+  return sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim()).indexOf("Nationality") + 1;
+}
+
+// ค่าเริ่มต้นจากเลขบัตร 13 หลัก: ขึ้นต้น 1-5 = "ไทย" นอกนั้น (0, 6, 7, 8, G, ไม่มีเลข) เว้นว่างให้นายทะเบียนตรวจเอง
+function studentDefaultNationality_(citizenId) {
+  return /^[1-5]\d{12}$/.test(String(citizenId === undefined || citizenId === null ? "" : citizenId).replace(/[\s-]/g, "")) ? "ไทย" : "";
+}
+
+// คืน { value } หรือ { error }
+function studentNationalityValue_(raw) {
+  const v = String(raw === undefined || raw === null ? "" : raw).replace(/\s+/g, " ").trim();
+  if (/[<>]/.test(v) || /^[=+@]/.test(v)) return { error: "สัญชาติมีอักขระที่ไม่อนุญาต" };
+  if (v.length > 50) return { error: "สัญชาติยาวเกินไป" };
+  return { value: v };
+}
+
 /**
  * เพิ่มนักเรียนใหม่
  */
@@ -3881,8 +3900,12 @@ function handleAddStudent(body) {
     return { status: "error", message: "มีเลขประจำตัวนักเรียนนี้อยู่ในระบบแล้ว" };
   }
 
-   const sheet = SS.getSheetByName("Students");
-  sheet.appendRow([
+  const nat = studentNationalityValue_(body.nationality === undefined ? studentDefaultNationality_(body.citizenId) : body.nationality);
+  if (nat.error) return { status: "error", message: nat.error };
+
+  const sheet = SS.getSheetByName("Students");
+  const natCol = studentNationalityCol_(sheet);
+  const newRow = [
     body.studentId,
     body.citizenId || "",
     body.prefixName,
@@ -3899,7 +3922,12 @@ function handleAddStudent(body) {
     body.photoUrl || "",
     body.status,
     body.admissionDate || "",
-  ]);
+  ];
+  if (natCol) {
+    while (newRow.length < natCol) newRow.push("");
+    newRow[natCol - 1] = nat.value;
+  }
+  sheet.appendRow(newRow);
 
   invalidateSheetCache("Students");
   return { status: "success", message: "เพิ่มนักเรียนเรียบร้อยแล้ว" };
@@ -4008,6 +4036,8 @@ function handleAddStudentsBulk(body) {
       const needMax = startRow + newRows.length - 1;
       if (needMax > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), needMax - sheet.getMaxRows());
       sheet.getRange(startRow, 1, newRows.length, 16).setValues(newRows);
+      const natCol = studentNationalityCol_(sheet);
+      if (natCol) sheet.getRange(startRow, natCol, newRows.length, 1).setValues(newRows.map((r) => [studentDefaultNationality_(r[1])]));
       invalidateSheetCache("Students");
       CacheService.getScriptCache().remove("classesPageData");
     }
@@ -4176,7 +4206,12 @@ function handleUpdateStudent(body) {
     return { status: "error", message: "ไม่พบนักเรียนคนนี้ในระบบ" };
   }
 
+  const nat = studentNationalityValue_(body.nationality);
+  if (nat.error) return { status: "error", message: nat.error };
+
   const sheet = SS.getSheetByName("Students");
+  // หน้าเว็บรุ่นเก่าไม่ส่ง nationality มา -> ไม่แตะค่าเดิม
+  const natCol = body.nationality === undefined ? 0 : studentNationalityCol_(sheet);
   sheet.getRange(rowIndex, 1, 1, 16).setValues([[
     body.studentId,
     body.citizenId || "",
@@ -4195,6 +4230,7 @@ function handleUpdateStudent(body) {
     body.status,
     body.admissionDate || "",
   ]]);
+  if (natCol) sheet.getRange(rowIndex, natCol).setValue(nat.value);
 
   invalidateSheetCache("Students");
   // สถานะนักเรียนมีผลต่อจำนวนนักเรียนในห้องที่หน้าจัดการห้องเรียนแสดง (แคช classesPageData) ต้องล้างด้วยทันที

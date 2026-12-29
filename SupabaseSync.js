@@ -33,7 +33,7 @@ const SB_TABLES = {
   Subjects: { cols: ["SubjectID", "SubjectName", "SubjectType", "EvaluationType", "SubjectGroup", "SubjectSubGroup", "Credit", "Hours", "GradeLevel"], pk: ["SubjectID"] },
   ActivityResults: { cols: ["ActivityResultID", "AcademicYearID", "ClassID", "SubjectID", "StudentID", "Result", "RecordedBy", "RecordedAt"], pk: ["ActivityResultID"] },
   TeachingAssignments: { cols: ["TeachingAssignmentID", "AcademicYearID", "ClassID", "SubjectID", "TeacherUserID"], pk: ["TeachingAssignmentID"] },
-  Students: { cols: ["StudentID", "CitizenID", "PrefixName", "FirstName", "LastName", "Gender", "BirthDate", "Religion", "FatherName", "MotherName", "PreviousSchool", "PreviousSchoolProvince", "LastGradeLevel", "PhotoURL", "Status", "AdmissionDate"], pk: ["StudentID"] },
+  Students: { cols: ["StudentID", "CitizenID", "PrefixName", "FirstName", "LastName", "Gender", "BirthDate", "Religion", "FatherName", "MotherName", "PreviousSchool", "PreviousSchoolProvince", "LastGradeLevel", "PhotoURL", "Status", "AdmissionDate", "Nationality"], pk: ["StudentID"], optional: ["Nationality"] },
   StudentEnrollments: { cols: ["EnrollmentID", "StudentID", "ClassID", "AcademicYearID", "StudentNumber"], pk: ["EnrollmentID"] },
   SemesterSubmissions: { cols: ["SubmissionID", "SubjectID", "ClassID", "AcademicYearID", "Semester", "UserID", "Timestamp"], pk: ["SubmissionID"] },
   GradeComponents: { cols: ["ComponentID", "AcademicYearID", "SubjectID", "Semester", "ComponentType", "ComponentOrder", "ComponentName", "MaxScore"], pk: ["ComponentID"] },
@@ -175,7 +175,10 @@ function SB_readMainSheet_(table) {
   const spec = SB_TABLES[table];
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(table);
   if (!sheet) throw new Error("ไม่พบชีต " + table);
-  const out = SB_readValues_(sheet.getDataRange().getValues(), "ชีต " + table, spec.cols, true);
+  const values = sheet.getDataRange().getValues();
+  // คอลัมน์ optional: ชีตยังไม่มี = ข้าม ไม่ถือว่าหัวคอลัมน์ผิด (29 ธ.ค. 2569)
+  const cols = spec.optional && values.length ? spec.cols.filter((c) => spec.optional.indexOf(c) === -1 || values[0].indexOf(c) !== -1) : spec.cols;
+  const out = SB_readValues_(values, "ชีต " + table, cols, true);
   SB_checkPk_(out.rows, spec.pk, "ชีต " + table);
   return out;
 }

@@ -431,3 +431,83 @@ function YearEval_2_AddActivityColumn() {
   Logger.log(log.join("\n"));
   return log;
 }
+
+// ===== เพิ่มคอลัมน์สัญชาติในชีต Students (29 ธ.ค. 2569) =====
+function studentsNationalityPlan_(sheet) {
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map((h) => String(h).trim());
+  const cId = headers.indexOf("StudentID");
+  const cCit = headers.indexOf("CitizenID");
+  const cNat = headers.indexOf("Nationality");
+  if (cId === -1 || cCit === -1) throw new Error("ไม่พบคอลัมน์ StudentID/CitizenID");
+  const out = { headers: headers, natIndex: cNat, column: [], thai: 0, review: [], kept: 0 };
+  for (let r = 1; r < values.length; r++) {
+    const cur = cNat === -1 ? "" : String(values[r][cNat]).trim();
+    let v = cur;
+    if (String(values[r][cId]).trim() === "") v = cur;
+    else if (cur) out.kept++;
+    else {
+      v = studentDefaultNationality_(values[r][cCit]);
+      if (v) out.thai++;
+      else out.review.push(String(values[r][cId]));
+    }
+    out.column.push([v]);
+  }
+  return out;
+}
+
+// อ่านอย่างเดียว: ดูก่อนว่าจะเติมอะไรบ้าง
+function Students_1_PreviewNationality() {
+  const p = studentsNationalityPlan_(SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Students"));
+  const msg = [
+    p.natIndex === -1 ? "ยังไม่มีคอลัมน์ Nationality (จะเพิ่มต่อท้ายคอลัมน์ " + p.headers[p.headers.length - 1] + ")" : "มีคอลัมน์ Nationality แล้ว",
+    "จะเติม ไทย (เลขบัตรขึ้นต้น 1-5): " + p.thai + " คน",
+    "เว้นว่างให้ตรวจเอง: " + p.review.length + " คน",
+    "เลขประจำตัวที่ต้องตรวจ: " + p.review.join(", "),
+    "มีค่าอยู่แล้ว ไม่แตะ: " + p.kept + " คน",
+    "ยังไม่มีการแก้ไขข้อมูลใดๆ",
+  ];
+  Logger.log(msg.join("\n"));
+  return msg;
+}
+
+// เขียนเฉพาะคอลัมน์ Nationality คอลัมน์อื่นไม่ถูกแตะ รันซ้ำได้ (ค่าที่กรอกแล้วไม่ถูกทับ)
+function Students_2_AddNationality() {
+  // ตาราง Supabase ต้องมีคอลัมน์ก่อน ไม่งั้นหยุดโดยไม่แตะชีต
+  if (JSON.stringify(SB_rpc_("ws_cols", { p_table: "Students" })).indexOf("Nationality") === -1) {
+    throw new Error("ตาราง Students ใน Supabase ยังไม่มีคอลัมน์ Nationality ให้เพิ่มก่อน (ยังไม่ได้แก้ชีต)");
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("ระบบกำลังบันทึกข้อมูลอื่นอยู่ กรุณาลองใหม่อีกครั้ง");
+  const log = [];
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Students");
+    const p = studentsNationalityPlan_(sheet);
+    let col = p.natIndex + 1;
+    if (!col) {
+      const last = sheet.getLastColumn();
+      if (last !== 16 || p.headers[15] !== "AdmissionDate") throw new Error("โครงสร้างชีต Students ไม่ตรงกับที่คาด (ยังไม่ได้แก้ชีต)");
+      if (sheet.getMaxColumns() <= last) sheet.insertColumnAfter(last);
+      col = last + 1;
+      sheet.getRange(1, col, sheet.getMaxRows(), 1).setNumberFormat("@");
+    }
+    // หัวคอลัมน์ + ค่าทั้งหมดเขียนครั้งเดียว ไม่มีช่วงที่เขียนค้างครึ่งทาง
+    sheet.getRange(1, col, p.column.length + 1, 1).setValues([["Nationality"]].concat(p.column));
+    SpreadsheetApp.flush();
+    log.push("เติม ไทย " + p.thai + " คน, เว้นว่างให้ตรวจ " + p.review.length + " คน, ค่าเดิมคงไว้ " + p.kept + " คน");
+    if (p.review.length) log.push("เลขประจำตัวที่ต้องตรวจ: " + p.review.join(", "));
+  } finally {
+    lock.releaseLock();
+  }
+  invalidateSheetCache("Students");
+  try {
+    const data = SB_readMainSheet_("Students");
+    SB_rpc_("ws_merge", { p_table: "Students", p_filter_col: null, p_filter_vals: null, p_rows: data.rows });
+    SB_saveTypes_("Students", data.types);
+    log.push("Supabase: ตาราง Students พร้อม (" + SB_remoteChecksum_("Students").n + " แถว)");
+  } catch (e) {
+    log.push("ส่งไป Supabase ไม่สำเร็จ (ชีตปลอดภัย รอบซิงก์ 5 นาทีจะลองใหม่): " + e.message);
+  }
+  Logger.log(log.join("\n"));
+  return log;
+}
