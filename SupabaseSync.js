@@ -33,7 +33,7 @@ const SB_TABLES = {
   Subjects: { cols: ["SubjectID", "SubjectName", "SubjectType", "EvaluationType", "SubjectGroup", "SubjectSubGroup", "Credit", "Hours", "GradeLevel"], pk: ["SubjectID"] },
   ActivityResults: { cols: ["ActivityResultID", "AcademicYearID", "ClassID", "SubjectID", "StudentID", "Result", "RecordedBy", "RecordedAt"], pk: ["ActivityResultID"] },
   TeachingAssignments: { cols: ["TeachingAssignmentID", "AcademicYearID", "ClassID", "SubjectID", "TeacherUserID"], pk: ["TeachingAssignmentID"] },
-  Students: { cols: ["StudentID", "CitizenID", "PrefixName", "FirstName", "LastName", "Gender", "BirthDate", "Religion", "FatherName", "MotherName", "PreviousSchool", "PreviousSchoolProvince", "LastGradeLevel", "PhotoURL", "Status", "AdmissionDate", "Nationality"], pk: ["StudentID"], optional: ["Nationality"] },
+  Students: { cols: ["StudentID", "CitizenID", "PrefixName", "FirstName", "LastName", "Gender", "BirthDate", "Religion", "FatherName", "MotherName", "PreviousSchool", "PreviousSchoolProvince", "LastGradeLevel", "PhotoURL", "Status", "AdmissionDate", "Nationality", "Pp1SetNo", "Pp1DocNo", "ApproveDate", "LeaveDate", "LeaveReason"], pk: ["StudentID"], optional: ["Nationality", "Pp1SetNo", "Pp1DocNo", "ApproveDate", "LeaveDate", "LeaveReason"] },
   StudentEnrollments: { cols: ["EnrollmentID", "StudentID", "ClassID", "AcademicYearID", "StudentNumber"], pk: ["EnrollmentID"] },
   SemesterSubmissions: { cols: ["SubmissionID", "SubjectID", "ClassID", "AcademicYearID", "Semester", "UserID", "Timestamp"], pk: ["SubmissionID"] },
   GradeComponents: { cols: ["ComponentID", "AcademicYearID", "SubjectID", "Semester", "ComponentType", "ComponentOrder", "ComponentName", "MaxScore"], pk: ["ComponentID"] },

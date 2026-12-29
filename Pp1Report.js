@@ -8,8 +8,12 @@ const PP1_TEMPLATE_FILE_ID = "1SC_uqyHyFRMG71ZueEKI38-LIt7VuD7CNlTixlQ3RW4";
 const PP1_LOG_SHEET = "Pp1Issues";
 const PP1_LOG_HEADERS = [
   "IssueID", "SetNo", "DocNo", "StudentID", "StudentName", "ClassID", "GradeLevel", "AcademicYearID",
-  "ApproveDate", "LeaveDate", "Gpa", "Status", "IssuedBy", "IssuedAt", "CancelledBy", "CancelledAt", "CancelReason",
+  "ApproveDate", "LeaveDate", "Gpa", "Status", "IssuedBy", "IssuedAt", "CancelledBy", "CancelledAt", "CancelReason", "LeaveReason",
 ];
+// สาเหตุที่ออกจากโรงเรียน (ผู้ใช้สั่ง 29 ธ.ค. 2569)
+const PP1_REASONS = { graduate: "จบการศึกษาระดับประถมศึกษา", transfer: "ศึกษาต่อสถานศึกษาอื่น" };
+// ข้อมูล ปพ.1 ในชีต Students = สำเนาจากทะเบียน (แถวที่ "ออกแล้ว") หน้าเว็บแก้เองไม่ได้
+const PP1_STUDENT_COLS = [["Pp1SetNo", "SetNo"], ["Pp1DocNo", "DocNo"], ["ApproveDate", "ApproveDate"], ["LeaveDate", "LeaveDate"], ["LeaveReason", "LeaveReason"]];
 const PP1_MAX_PER_CALL = 45;
 
 // ---------- ติดตั้ง (รันครั้งเดียว) ----------
@@ -33,13 +37,81 @@ function Pp1_1_CreateLog() {
   }
 }
 
-// ทดสอบฉบับร่างจากหน้า Apps Script (ไม่ลงทะเบียน): นักเรียน ป.6 คนแรก 2 คน
+// ดูอย่างเดียว: คอลัมน์ที่จะเพิ่มในชีต Students และ Pp1Issues
+function Pp1_3_PreviewLeaveColumns() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const st = ss.getSheetByName("Students");
+  const h = st.getRange(1, 1, 1, st.getLastColumn()).getValues()[0].map(String);
+  const lg = ss.getSheetByName(PP1_LOG_SHEET);
+  const lh = lg.getRange(1, 1, 1, lg.getLastColumn()).getValues()[0].map(String);
+  const msg = [
+    "Students: " + (st.getLastRow() - 1) + " คน " + h.length + " คอลัมน์ (ท้ายสุด " + h[h.length - 1] + ")",
+    "จะเพิ่มท้ายชีต Students: " + (PP1_STUDENT_COLS.map((c) => c[0]).filter((c) => h.indexOf(c) === -1).join(", ") || "มีครบแล้ว"),
+    PP1_LOG_SHEET + ": " + (lg.getLastRow() - 1) + " รายการ จะเพิ่ม: " + (lh.indexOf("LeaveReason") === -1 ? "LeaveReason" : "มีแล้ว"),
+    "คอลัมน์ใหม่ว่างทั้งหมด คอลัมน์เดิมไม่ถูกแตะ ยังไม่มีการแก้ไขข้อมูลใดๆ",
+  ];
+  Logger.log(msg.join("\n"));
+  return msg;
+}
+
+// เพิ่มคอลัมน์ (รันครั้งเดียว รันซ้ำได้) — ตาราง Supabase ต้องมีคอลัมน์ก่อน
+function Pp1_4_AddLeaveColumns() {
+  const names = PP1_STUDENT_COLS.map((c) => c[0]);
+  const remote = JSON.stringify(SB_rpc_("ws_cols", { p_table: "Students" }));
+  const lack = names.filter((c) => remote.indexOf('"' + c + '"') === -1);
+  if (lack.length) throw new Error("ตาราง Students ใน Supabase ยังไม่มีคอลัมน์ " + lack.join(", ") + " (ยังไม่ได้แก้ชีต)");
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("ระบบกำลังบันทึกข้อมูลอื่นอยู่ กรุณาลองใหม่อีกครั้ง");
+  const log = [];
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const st = ss.getSheetByName("Students");
+    const h = st.getRange(1, 1, 1, st.getLastColumn()).getValues()[0].map((x) => String(x).trim());
+    const has = names.filter((c) => h.indexOf(c) !== -1).length;
+    if (has === names.length) log.push("Students มีคอลัมน์ครบแล้ว");
+    else {
+      if (has || h.length !== 17 || h[16] !== "Nationality") throw new Error("โครงสร้างชีต Students ไม่ตรงกับที่คาด (ยังไม่ได้แก้ชีต)");
+      const lackCols = 17 + names.length - st.getMaxColumns();
+      if (lackCols > 0) st.insertColumnsAfter(st.getMaxColumns(), lackCols);
+      st.getRange(1, 18, st.getMaxRows(), names.length).setNumberFormat("@");
+      st.getRange(1, 18, 1, names.length).setValues([names]);
+      log.push("Students เพิ่ม " + names.join(", "));
+    }
+    const lg = ss.getSheetByName(PP1_LOG_SHEET);
+    const w = lg.getLastColumn();
+    if (lg.getRange(1, 1, 1, w).getValues()[0].map((x) => String(x).trim()).indexOf("LeaveReason") !== -1) log.push(PP1_LOG_SHEET + " มี LeaveReason แล้ว");
+    else {
+      if (lg.getMaxColumns() <= w) lg.insertColumnAfter(w);
+      lg.getRange(1, w + 1, lg.getMaxRows(), 1).setNumberFormat("@");
+      lg.getRange(1, w + 1).setValue("LeaveReason").setFontWeight("bold");
+      log.push(PP1_LOG_SHEET + " เพิ่ม LeaveReason");
+    }
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  invalidateSheetCache("Students");
+  try {
+    const data = SB_readMainSheet_("Students");
+    SB_rpc_("ws_merge", { p_table: "Students", p_filter_col: null, p_filter_vals: null, p_rows: data.rows });
+    SB_saveTypes_("Students", data.types);
+    log.push("Supabase: ตาราง Students พร้อม (" + SB_remoteChecksum_("Students").n + " แถว)");
+  } catch (e) {
+    log.push("ส่งไป Supabase ไม่สำเร็จ (ชีตปลอดภัย รอบซิงก์ 5 นาทีจะลองใหม่): " + e.message);
+  }
+  Logger.log(log.join("\n"));
+  return log;
+}
+
+// ทดสอบฉบับร่างจากหน้า Apps Script (ไม่ลงทะเบียน): จบการศึกษา ป.6 และศึกษาต่อที่อื่น ป.5 อย่างละ 1 คน
 function Pp1_2_TestDraft() {
-  const page = handleGetPp1PageData({}).data;
-  const c = page.classes[0];
-  const t = Date.now();
-  const r = handleGeneratePp1Report({ classId: c.classId, mode: "draft", studentIds: c.students.slice(0, 2).map((s) => s.studentId), approveDate: "", leaveDate: "" });
-  Logger.log(r.status + " " + (r.message || "") + " " + Math.round((Date.now() - t) / 1000) + " วินาที " + (r.data ? r.data.driveUrl : ""));
+  const classes = handleGetPp1PageData({}).data.classes;
+  [["graduate", "ป.6"], ["transfer", "ป.5"]].forEach((x) => {
+    const c = classes.find((k) => k.gradeLevel === x[1]);
+    const t = Date.now();
+    const r = handleGeneratePp1Report({ classId: c.classId, mode: "draft", reason: x[0], studentIds: [c.students[0].studentId], approveDate: "2027-03-31", leaveDate: "2027-03-31" });
+    Logger.log(x[0] + " " + r.status + " " + (r.message || "") + " " + Math.round((Date.now() - t) / 1000) + " วินาที " + (r.data ? r.data.driveUrl : ""));
+  });
 }
 
 function getPp1ReportsFolderId_() {
@@ -66,7 +138,7 @@ function pp1OpenLog_() {
   const col = {};
   PP1_LOG_HEADERS.forEach((h) => {
     col[h] = headers.indexOf(h);
-    if (col[h] === -1) throw new Error("ชีต " + PP1_LOG_SHEET + " ไม่มีคอลัมน์ " + h);
+    if (col[h] === -1 && h !== "LeaveReason") throw new Error("ชีต " + PP1_LOG_SHEET + " ไม่มีคอลัมน์ " + h);
   });
   return { sheet: sheet, values: values, col: col, width: headers.length };
 }
@@ -77,6 +149,44 @@ function pp1NoKey_(v) {
   return /^\d+$/.test(t) ? String(Number(t)) : t;
 }
 
+// ทำให้ช่อง ปพ.1 ในชีต Students ตรงกับทะเบียน (เขียนเฉพาะแถวที่ต่าง) — ผู้เรียกต้องถือ lock แล้ว
+// ตรวจทุกคนที่อยู่ในทะเบียน ถ้าครั้งก่อนเขียนไม่สำเร็จ ครั้งถัดไปจะแก้ให้เอง
+function pp1SyncStudents_() {
+  const log = pp1OpenLog_();
+  const want = {};
+  log.values.slice(1).forEach((r) => {
+    const g = (h) => (log.col[h] === -1 ? "" : sdcText_(r[log.col[h]]));
+    const sid = g("StudentID");
+    if (!sid) return;
+    if (g("Status") === "ออกแล้ว") want[sid] = PP1_STUDENT_COLS.map((c) => g(c[1]));
+    else if (!want[sid]) want[sid] = PP1_STUDENT_COLS.map(() => "");
+  });
+  const sheet = SS.getSheetByName("Students");
+  const values = sheet.getDataRange().getValues();
+  const col = pp1StudentCol_(values[0]);
+  if (!col) throw new Error("ชีต Students ยังไม่มีคอลัมน์ข้อมูล ปพ.1");
+  const cId = values[0].map((h) => String(h).trim()).indexOf("StudentID");
+  let n = 0;
+  for (let i = 1; i < values.length; i++) {
+    const w = want[String(values[i][cId]).trim()];
+    if (!w || w.every((v, k) => v === sdcText_(values[i][col - 1 + k]))) continue;
+    sheet.getRange(i + 1, col, 1, w.length).setNumberFormat("@").setValues([w]);
+    n++;
+  }
+  if (n) {
+    SpreadsheetApp.flush();
+    invalidateSheetCache("Students");
+  }
+  return n;
+}
+
+// คอลัมน์แรก (1-based) ของชุดช่อง ปพ.1 ที่เรียงติดกัน, 0 = ยังไม่มี
+function pp1StudentCol_(headers) {
+  const h = headers.map((x) => String(x).trim());
+  const c = h.indexOf(PP1_STUDENT_COLS[0][0]);
+  return c !== -1 && PP1_STUDENT_COLS.every((p, k) => h[c + k] === p[0]) ? c + 1 : 0;
+}
+
 function handleGetPp1Register() {
   const log = pp1OpenLog_();
   if (!log) return { status: "error", message: "ยังไม่ได้สร้างชีตทะเบียน " + PP1_LOG_SHEET };
@@ -84,8 +194,9 @@ function handleGetPp1Register() {
     .slice(1)
     .filter((r) => String(r[log.col.IssueID]).trim())
     .map((r) => {
-      const g = (h) => sdcText_(r[log.col[h]]);
+      const g = (h) => (log.col[h] === -1 ? "" : sdcText_(r[log.col[h]]));
       return {
+        leaveDate: g("LeaveDate"), leaveReason: g("LeaveReason"),
         issueId: g("IssueID"), setNo: g("SetNo"), docNo: g("DocNo"), studentId: g("StudentID"), studentName: g("StudentName"),
         classId: g("ClassID"), academicYearId: g("AcademicYearID"), approveDate: g("ApproveDate"), gpa: g("Gpa"),
         status: g("Status"), issuedAt: g("IssuedAt"), cancelReason: g("CancelReason"),
@@ -113,7 +224,15 @@ function handleCancelPp1Issue(body) {
     set("CancelledAt", Utilities.formatDate(new Date(), "Asia/Bangkok", "yyyy-MM-dd HH:mm:ss"));
     set("CancelReason", reason);
     set("Status", "ยกเลิก");
-    return { status: "success", message: "ยกเลิกเลขนี้ในทะเบียนแล้ว" };
+    SpreadsheetApp.flush();
+    let note = "";
+    try {
+      pp1SyncStudents_();
+    } catch (err) {
+      Logger.log("ปพ.1: ล้างข้อมูลในชีต Students ไม่สำเร็จ " + err);
+      note = " แต่ยังล้างข้อมูล ปพ.1 ในข้อมูลนักเรียนไม่สำเร็จ ระบบจะแก้ให้เมื่อออกหรือยกเลิกครั้งถัดไป";
+    }
+    return { status: "success", message: "ยกเลิกเลขนี้ในทะเบียนแล้ว" + note };
   } finally {
     lock.releaseLock();
   }
@@ -126,6 +245,10 @@ function pp1Reserve_(entries, meta) {
   try {
     const log = pp1OpenLog_();
     if (!log) return { error: "ยังไม่ได้สร้างชีตทะเบียน " + PP1_LOG_SHEET };
+    const st = SS.getSheetByName("Students");
+    if (log.col.LeaveReason === -1 || !pp1StudentCol_(st.getRange(1, 1, 1, st.getLastColumn()).getValues()[0])) {
+      return { error: "ชีตยังไม่มีคอลัมน์สาเหตุที่ออก/ข้อมูล ปพ.1 กรุณาแจ้งผู้ดูแลระบบ" };
+    }
     const usedNo = {};
     const activeStudent = {};
     log.values.slice(1).forEach((r) => {
@@ -151,8 +274,9 @@ function pp1Reserve_(entries, meta) {
       set("DocNo", e.docNo);
       set("StudentID", e.studentId);
       set("StudentName", e.fullName);
-      set("ClassID", meta.classId);
-      set("GradeLevel", meta.gradeLevel);
+      set("ClassID", e.classId);
+      set("GradeLevel", "ป." + e.data.grade);
+      set("LeaveReason", meta.leaveReason);
       set("AcademicYearID", meta.academicYearId);
       set("ApproveDate", meta.approveDate);
       set("LeaveDate", meta.leaveDate);
@@ -278,6 +402,7 @@ function pp1WrapSubject_(code, name, limit) {
 
 // ลำดับแถวของ 1 ชั้นปี
 function pp1YearLines_(y, limit) {
+  if (y.future) return []; // ยังไม่ได้เรียนชั้นนี้
   const out = [{ t: "ปีการศึกษา " + (y.year || "-") + " ชั้นประถมศึกษาปีที่ " + y.gradeNumber, bold: true }];
   [["รายวิชาพื้นฐาน", y.basic], ["รายวิชาเพิ่มเติม", y.extra]].forEach((g) => {
     if (!g[1].length) return;
@@ -389,6 +514,7 @@ function fillPp1Page2_(sh, d, opts, style) {
     weights.push(new Array(42).fill("normal"));
   }
   d.years.forEach((y, i) => {
+    if (y.future) return;
     const c = PP1_COLS[i % 3];
     let r = i < 3 ? 0 : 6;
     vals[r][c[0]] = "ปีการศึกษา " + (y.year || "-") + " ชั้นประถมศึกษาปีที่ " + y.gradeNumber;
@@ -406,12 +532,13 @@ function fillPp1Page2_(sh, d, opts, style) {
   const judge = (v) => (!v ? "" : v === "ไม่ผ่าน" ? "ไม่ผ่าน" : "ผ่าน");
   const sum = [d.summary.subjects, d.summary.readThink, d.summary.characteristics, d.summary.activities];
   sum.forEach((v, i) => {
-    put("S" + (21 + i), v);
-    put("W" + (21 + i), judge(v));
+    // ยังไม่จบ = ไม่ตัดสินตามเกณฑ์การจบ
+    put("S" + (21 + i), opts.transfer ? "-" : v);
+    put("W" + (21 + i), opts.transfer ? "-" : judge(v));
   });
   put("J27", opts.approveDate);
   put("J28", opts.leaveDate);
-  put("J29", opts.approveDate ? "จบการศึกษาระดับประถมศึกษา" : "");
+  put("J29", opts.leaveReason);
   ["L33", "L34", "AA33", "AA34"].forEach((a) => put(a, "-")); // O-NET: รอหน้านำเข้าคะแนน
   d.groups.concat([d.overall]).forEach((g, i) => {
     put("AM" + (22 + i), g.hours ? String(g.hours / 40) : "-");
@@ -424,7 +551,8 @@ function fillPp1Page2_(sh, d, opts, style) {
 }
 
 /**
- * body = { classId, mode: "draft"|"issue", studentIds: [], approveDate, leaveDate (yyyy-MM-dd), numbers: { studentId: { setNo, docNo } } }
+ * body = { classId (หรือ "MOVED"), mode: "draft"|"issue", reason: "graduate"|"transfer", studentIds: [], approveDate, leaveDate (yyyy-MM-dd), numbers: { studentId: { setNo, docNo } } }
+ * graduate = เฉพาะ ป.6 ใช้เกณฑ์การจบ; transfer = ป.1-6 ไม่ใช้เกณฑ์การจบ วันอนุมัติการจบเป็น "-"
  * draft = ไม่ลงทะเบียน ออกได้แม้ข้อมูลไม่ครบ; issue = ข้อมูลต้องครบ/ผ่านเกณฑ์ และต้องมีชุดที่/เลขที่
  */
 function handleGeneratePp1Report(body) {
@@ -440,19 +568,27 @@ function handleGeneratePp1Report(body) {
     const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
     return dt.getUTCMonth() === +m[2] - 1 && dt.getUTCDate() === +m[3];
   };
-  const approveDate = String(body.approveDate || "").trim();
+  const reason = body.reason === undefined || body.reason === "" ? "graduate" : String(body.reason);
+  if (!Object.prototype.hasOwnProperty.call(PP1_REASONS, reason)) return { status: "error", message: "กรุณาเลือกสาเหตุที่ออกจากโรงเรียน" };
+  const transfer = reason === "transfer";
+  const approveDate = transfer ? "" : String(body.approveDate || "").trim();
   const leaveDate = String(body.leaveDate || "").trim();
   if ((approveDate && !okDate(approveDate)) || (leaveDate && !okDate(leaveDate))) return { status: "error", message: "วันที่ไม่ถูกต้อง" };
-  if (mode === "issue" && (!approveDate || !leaveDate)) return { status: "error", message: "กรุณาเลือกวันอนุมัติการจบและวันออกจากโรงเรียน" };
+  if (mode === "issue" && ((!approveDate && !transfer) || !leaveDate)) {
+    return { status: "error", message: transfer ? "กรุณาเลือกวันที่ออกจากโรงเรียน" : "กรุณาเลือกวันอนุมัติการจบและวันที่ออกจากโรงเรียน" };
+  }
 
   const ctx = pp1Context_();
-  const cls = getCachedSheetData("Classes", 60).find((c) => String(c.ClassID) === classId);
-  if (!cls || String(cls.AcademicYearID) !== ctx.currentYearId || String(cls.GradeLevel).trim() !== "ป.6") {
-    return { status: "error", message: "ไม่พบห้อง ป.6 นี้ในปีการศึกษาปัจจุบัน" };
+  const moved = classId === PP1_MOVED_GROUP;
+  if (moved && !transfer) return { status: "error", message: "นักเรียนที่ย้ายแล้วออกได้เฉพาะ " + PP1_REASONS.transfer };
+  const cls = moved ? { GradeLevel: "ย้าย", RoomNumber: "" } : getCachedSheetData("Classes", 60).find((c) => String(c.ClassID) === classId);
+  if (!cls || (!moved && (String(cls.AcademicYearID) !== ctx.currentYearId || !(transfer ? /^ป\.[1-6]$/ : /^ป\.6$/).test(String(cls.GradeLevel).trim())))) {
+    return { status: "error", message: transfer ? "ไม่พบห้องนี้ในปีการศึกษาปัจจุบัน" : "ไม่พบห้อง ป.6 นี้ในปีการศึกษาปัจจุบัน" };
   }
-  const enrolls = getActiveEnrollments()
-    .filter((e) => String(e.ClassID) === classId && wanted.indexOf(String(e.StudentID).trim()) !== -1)
-    .sort((a, b) => (Number(a.StudentNumber) || 0) - (Number(b.StudentNumber) || 0));
+  const classRank = (e) => (moved ? String(e.ClassID) : "");
+  const enrolls = (moved ? pp1MovedEnrollments_(ctx) : getActiveEnrollments())
+    .filter((e) => (moved || String(e.ClassID) === classId) && wanted.indexOf(String(e.StudentID).trim()) !== -1)
+    .sort((a, b) => classRank(a).localeCompare(classRank(b)) || (Number(a.StudentNumber) || 0) - (Number(b.StudentNumber) || 0));
   if (enrolls.length !== wanted.length) return { status: "error", message: "มีนักเรียนที่เลือกไม่อยู่ในห้องนี้แล้ว กรุณารีเฟรชหน้า" };
 
   const numbers = body.numbers && typeof body.numbers === "object" ? body.numbers : {};
@@ -467,23 +603,24 @@ function handleGeneratePp1Report(body) {
     const setNo = String(n.setNo || "").trim();
     const docNo = String(n.docNo || "").trim();
     if (mode === "issue") {
-      if (d.problems.length) errors.push(sid + ": " + d.problems.join(", "));
+      const stop = transfer ? d.moveProblems : d.problems;
+      if (stop.length) errors.push(sid + ": " + stop.join(", "));
       if (!/^[0-9A-Za-zก-ฮ.\-]{1,15}$/.test(setNo) || !/^\d{1,10}$/.test(docNo)) errors.push(sid + ": ชุดที่/เลขที่ไม่ถูกต้อง");
     }
-    entries.push({ studentId: sid, fullName: d.student.fullName, setNo: setNo, docNo: docNo, data: d });
+    entries.push({ classId: String(e.ClassID), studentId: sid, fullName: d.student.fullName, setNo: setNo, docNo: docNo, data: d });
   });
   if (errors.length) return { status: "error", message: "ออกเอกสารไม่ได้: " + errors.slice(0, 5).join(" ; ") + (errors.length > 5 ? " (และอีก " + (errors.length - 5) + " รายการ)" : "") };
 
   let res = null;
   if (mode === "issue") {
     res = pp1Reserve_(entries, {
-      classId: classId, gradeLevel: "ป.6", academicYearId: ctx.currentYearId, approveDate: approveDate, leaveDate: leaveDate, userId: body.userId,
+      academicYearId: ctx.currentYearId, approveDate: transfer ? "-" : approveDate, leaveReason: PP1_REASONS[reason], leaveDate: leaveDate, userId: body.userId,
     });
     if (res.error) return { status: "error", message: res.error };
   }
 
   const fileName =
-    "ปพ1_" + (entries.length === 1 ? entries[0].studentId + "_" + entries[0].fullName.replace(/\s+/g, "") : "ป.6-" + cls.RoomNumber + "_" + entries.length + "คน") +
+    "ปพ1_" + (entries.length === 1 ? entries[0].studentId + "_" + entries[0].fullName.replace(/\s+/g, "") : String(cls.GradeLevel).trim() + (moved ? "" : "-" + cls.RoomNumber) + "_" + entries.length + "คน") +
     "_" + ctx.currentYear + (mode === "draft" ? "_ร่าง" : "");
   let copyFile = null;
   let ok = false;
@@ -507,7 +644,9 @@ function handleGeneratePp1Report(body) {
     const pairs = entries.map((en, i) => (i === 0 ? base : [base[0].copyTo(ss).setName("p1_" + (i + 1)), base[1].copyTo(ss).setName("p2_" + (i + 1))]));
     const opts = {
       draft: mode === "draft",
-      approveDate: approveDate ? pt01ThaiDate_(approveDate) : "",
+      transfer: transfer,
+      leaveReason: PP1_REASONS[reason],
+      approveDate: transfer ? "-" : approveDate ? pt01ThaiDate_(approveDate) : "",
       leaveDate: leaveDate ? pt01ThaiDate_(leaveDate) : "",
     };
     pairs.forEach((p, i) => {
@@ -523,9 +662,23 @@ function handleGeneratePp1Report(body) {
     const blob = resp.getBlob().setName(fileName + ".pdf");
     const pdfFile = folder.createFile(blob);
     ok = true;
+    let warning = "";
+    if (mode === "issue") {
+      // เลขและ PDF เรียบร้อยแล้ว ถ้าบันทึกลงข้อมูลนักเรียนพลาด ห้ามทำให้การออกล้มเหลว แจ้งเตือนแทน
+      const lock = LockService.getScriptLock();
+      try {
+        lock.waitLock(20000);
+        pp1SyncStudents_();
+      } catch (err) {
+        Logger.log("ปพ.1: บันทึกลงชีต Students ไม่สำเร็จ " + err);
+        warning = "ออกเอกสารและลงทะเบียนเลขแล้ว แต่ยังบันทึกลงข้อมูลนักเรียนไม่สำเร็จ ระบบจะบันทึกให้เมื่อออกครั้งถัดไป";
+      } finally {
+        lock.releaseLock();
+      }
+    }
     return {
       status: "success",
-      data: { fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: Utilities.base64Encode(blob.getBytes()), studentCount: entries.length },
+      data: { warning: warning, fileName: fileName + ".pdf", driveUrl: pdfFile.getUrl(), base64: Utilities.base64Encode(blob.getBytes()), studentCount: entries.length },
     };
   } finally {
     if (res && !ok) pp1Release_(res.ids);

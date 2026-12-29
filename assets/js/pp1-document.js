@@ -14,6 +14,10 @@ const pp1El = (id) => document.getElementById(id);
 function pp1Esc(v) {
   return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+const pp1IsTransfer = () => pp1El("reasonSelect").value === "transfer";
+const pp1Problems = (s) => (pp1IsTransfer() ? s.moveProblems : s.problems) || [];
+const pp1Notes = (s) => (pp1IsTransfer() ? s.moveNotes : s.notes) || [];
+const pp1ClassName = (c) => (c.classId === "MOVED" ? "นักเรียนสถานะย้าย" : c.gradeLevel + "/" + c.roomNumber);
 const pp1IsIssue = () => pp1El("modeSelect").value === "issue";
 const pp1NoKey = (v) => (/^\d+$/.test(String(v).trim()) ? String(Number(v)) : String(v).trim());
 const PP1_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -26,6 +30,7 @@ document.addEventListener("DOMContentLoaded", function () {
   pp1El("tabIssue").addEventListener("click", () => pp1ShowTab("issue"));
   pp1El("tabRegister").addEventListener("click", () => pp1ShowTab("register"));
   pp1El("roomFilter").addEventListener("change", () => { pp1Checked = {}; pp1Manual = {}; pp1Render(); });
+  pp1El("reasonSelect").addEventListener("change", () => { pp1Checked = {}; pp1Manual = {}; pp1RenderRooms(); pp1Render(); });
   pp1El("modeSelect").addEventListener("change", () => { pp1Checked = {}; pp1Render(); });
   pp1El("setNo").addEventListener("input", () => { pp1NumberTyped = true; pp1RenderNumbers(); });
   pp1El("startNo").addEventListener("input", () => { pp1NumberTyped = true; pp1Manual = {}; pp1RenderNumbers(); });
@@ -73,13 +78,25 @@ async function pp1LoadPage() {
     if (result.status !== "success") return fail(result.message);
     pp1Data = result.data;
     pp1El("yearBadge").textContent = "ปีการศึกษา " + pp1Data.currentYear;
-    pp1El("roomFilter").innerHTML = pp1Data.classes
-      .map((c) => `<option value="${pp1Esc(c.classId)}">${pp1Esc(c.gradeLevel + "/" + c.roomNumber)} (${c.students.length} คน)</option>`)
-      .join("");
+    pp1RenderRooms();
     pp1Render();
   } catch (err) {
     fail("เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ");
   }
+}
+
+// จบการศึกษา = เฉพาะ ป.6, ศึกษาต่อที่อื่น = ป.1-6 และนักเรียนที่เปลี่ยนสถานะเป็นย้ายแล้ว
+function pp1RenderRooms() {
+  const transfer = pp1IsTransfer();
+  pp1El("approveDate").classList.toggle("hidden", transfer);
+  pp1El("approveDash").classList.toggle("hidden", !transfer);
+  if (!pp1Data) return;
+  const keep = pp1El("roomFilter").value;
+  const list = pp1Data.classes.filter((c) => transfer || c.gradeLevel === "ป.6");
+  pp1El("roomFilter").innerHTML = list
+    .map((c) => `<option value="${pp1Esc(c.classId)}">${pp1Esc(pp1ClassName(c))} (${c.students.length} คน)</option>`)
+    .join("");
+  if (list.some((c) => c.classId === keep)) pp1El("roomFilter").value = keep;
 }
 
 async function pp1LoadRegister() {
@@ -126,7 +143,7 @@ function pp1Issued(studentId) {
   return (pp1Register || []).find((r) => r.studentId === studentId && r.status === "ออกแล้ว");
 }
 function pp1Selectable(s) {
-  return !pp1IsIssue() || (!s.problems.length && !!pp1Register && !pp1Issued(s.studentId));
+  return !pp1IsIssue() || (!pp1Problems(s).length && !!pp1Register && !pp1Issued(s.studentId));
 }
 
 // เลขที่ของแต่ละคนที่เลือก: รันต่อจากเลขเริ่มต้นตามลำดับห้อง คงจำนวนหลักเดิม; แก้เองรายคน = คนถัดไปรันต่อจากเลขนั้น
@@ -163,10 +180,10 @@ function pp1Render() {
       .map((s) => {
         const issued = pp1Issued(s.studentId);
         const id = pp1Esc(s.studentId);
-        const ready = s.problems.length
-          ? s.problems.map((p) => `<span class="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-xs mr-1 mb-0.5">${pp1Esc(p)}</span>`).join("")
+        const ready = pp1Problems(s).length
+          ? pp1Problems(s).map((p) => `<span class="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-xs mr-1 mb-0.5">${pp1Esc(p)}</span>`).join("")
           : '<span class="text-xs text-green-700 mr-1"><i class="fa-solid fa-circle-check mr-1"></i>พร้อม</span>';
-        const notes = (s.notes || []).map((p) => `<span class="inline-block px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-xs mr-1 mb-0.5">${pp1Esc(p)}</span>`).join("");
+        const notes = pp1Notes(s).map((p) => `<span class="inline-block px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-xs mr-1 mb-0.5">${pp1Esc(p)}</span>`).join("");
         const no = issued
           ? `<span class="text-xs text-blue-700"><i class="fa-solid fa-stamp mr-1"></i>ออกแล้ว ${pp1Esc(issued.setNo)} / ${pp1Esc(issued.docNo)}</span>`
           : issue
@@ -174,7 +191,7 @@ function pp1Render() {
             : '<span class="text-gray-400">-</span>';
         return `<tr class="border-t hover:bg-gray-50">
           <td class="px-3 py-2 text-center"><input type="checkbox" aria-label="เลือก ${id}" class="pp1-check w-4 h-4 accent-wprimary" data-student="${id}" ${pp1Checked[s.studentId] ? "checked" : ""} ${pp1Selectable(s) ? "" : "disabled"}></td>
-          <td class="px-3 py-2 text-center">${s.studentNumber}</td>
+          <td class="px-3 py-2 text-center">${pp1El("roomFilter").value === "MOVED" ? pp1Esc(s.className) : s.studentNumber}</td>
           <td class="px-3 py-2">${id}</td>
           <td class="px-3 py-2">${pp1Esc(s.fullName)}</td>
           <td class="px-3 py-2 text-center">${pp1Esc(s.gpa || "-")}</td>
@@ -206,7 +223,7 @@ function pp1RenderNumbers() {
   const all = pp1Students();
   const n = all.filter((s) => pp1Checked[s.studentId]).length;
   const can = all.filter(pp1Selectable).length;
-  const ready = all.filter((s) => !s.problems.length).length;
+  const ready = all.filter((s) => !pp1Problems(s).length).length;
   pp1El("summaryText").innerHTML = `เลือก <b>${n}</b> จาก ${all.length} คน <span class="text-gray-500">(ข้อมูลครบ ${ready} คน)</span>`;
   pp1El("checkAll").checked = can > 0 && n === can;
   pp1El("checkAll").disabled = can === 0;
@@ -238,13 +255,14 @@ async function pp1Issue() {
   if (!cls || !picked.length) return;
   if (picked.length > PP1_BATCH) return pp1Warn("ออกได้ครั้งละไม่เกิน " + PP1_BATCH + " คน");
   const issue = pp1IsIssue();
-  const approveDate = pp1El("approveDate").value;
+  const transfer = pp1IsTransfer();
+  const approveDate = transfer ? "" : pp1El("approveDate").value;
   const leaveDate = pp1El("leaveDate").value;
   const setNo = pp1El("setNo").value.trim();
   const nums = pp1Numbers();
   const numbers = {};
   if (issue) {
-    if (!approveDate || !leaveDate) return pp1Warn("กรุณาเลือกวันที่", "ต้องระบุวันอนุมัติการจบและวันออกจากโรงเรียน");
+    if ((!transfer && !approveDate) || !leaveDate) return pp1Warn("กรุณาเลือกวันที่", transfer ? "ต้องระบุวันที่ออกจากโรงเรียน" : "ต้องระบุวันอนุมัติการจบและวันที่ออกจากโรงเรียน");
     if (!setNo) return pp1Warn("กรุณากรอกชุดที่", "ดูจากกระดาษ ปพ.1 แผ่นแรก");
     const seen = {};
     (pp1Register || []).forEach((r) => (seen[pp1NoKey(r.setNo) + "|" + pp1NoKey(r.docNo)] = r.studentName));
@@ -261,7 +279,7 @@ async function pp1Issue() {
     const ok = await Swal.fire({
       icon: "question",
       title: "ออก ปพ.1 จริง " + picked.length + " คน",
-      html: `<div class="text-sm text-left"><p>ห้อง <b>${pp1Esc(cls.gradeLevel + "/" + cls.roomNumber)}</b></p><p>ชุดที่ <b>${pp1Esc(setNo)}</b> เลขที่ <b>${pp1Esc(f)}${l !== f ? " ถึง " + pp1Esc(l) : ""}</b></p><p>วันอนุมัติการจบ ${pp1Esc(pp1ShortDate(approveDate))}</p><p class="mt-2 text-amber-700">เลขจะถูกบันทึกในทะเบียน และใช้ซ้ำไม่ได้แม้ยกเลิกภายหลัง</p></div>`,
+      html: `<div class="text-sm text-left"><p>สาเหตุที่ออก <b>${pp1Esc(pp1El("reasonSelect").selectedOptions[0].textContent)}</b></p><p>ห้อง <b>${pp1Esc(pp1ClassName(cls))}</b></p><p>ชุดที่ <b>${pp1Esc(setNo)}</b> เลขที่ <b>${pp1Esc(f)}${l !== f ? " ถึง " + pp1Esc(l) : ""}</b></p><p>วันอนุมัติการจบ ${pp1Esc(pp1ShortDate(approveDate))}</p><p>วันที่ออกจากโรงเรียน ${pp1Esc(pp1ShortDate(leaveDate))}</p><p class="mt-2 text-amber-700">ข้อมูลจะถูกบันทึกในทะเบียนและข้อมูลนักเรียน เลขใช้ซ้ำไม่ได้แม้ยกเลิกภายหลัง</p></div>`,
       showCancelButton: true,
       confirmButtonText: "ออกเอกสาร",
       cancelButtonText: "ยกเลิก",
@@ -275,6 +293,7 @@ async function pp1Issue() {
     result = await callApi("generatePp1Report", {
       classId: cls.classId,
       mode: issue ? "issue" : "draft",
+      reason: transfer ? "transfer" : "graduate",
       studentIds: picked.map((s) => s.studentId),
       approveDate: approveDate,
       leaveDate: leaveDate,
@@ -295,12 +314,13 @@ async function pp1Issue() {
     pp1NumberTyped = false;
     pp1LoadRegister();
   }
+  if (result.data.warning) return pp1Warn("ออกเอกสารแล้ว", result.data.warning);
   Swal.fire({ icon: "success", title: "ออกเอกสารสำเร็จ " + picked.length + " คน", text: "พิมพ์ที่ขนาด 100% (Actual size) กระดาษ A4 หน้า-หลัง", confirmButtonColor: "#268244" });
 }
 
 function pp1RenderRegister() {
   const body = pp1El("registerBody");
-  const msg = (t, c) => (body.innerHTML = `<tr><td colspan="7" class="px-3 py-8 text-center ${c || "text-gray-400"}">${pp1Esc(t)}</td></tr>`);
+  const msg = (t, c) => (body.innerHTML = `<tr><td colspan="9" class="px-3 py-8 text-center ${c || "text-gray-400"}">${pp1Esc(t)}</td></tr>`);
   if (pp1RegisterError) return msg(pp1RegisterError, "text-red-500");
   if (!pp1Register) return msg("กำลังโหลดทะเบียน...");
   const q = pp1El("registerSearch").value.trim().toLowerCase();
@@ -318,7 +338,9 @@ function pp1RenderRegister() {
         <td class="px-3 py-2">${pp1Esc(r.docNo)}</td>
         <td class="px-3 py-2">${pp1Esc(r.studentId)}</td>
         <td class="px-3 py-2">${pp1Esc(r.studentName)}</td>
+        <td class="px-3 py-2">${pp1Esc(r.leaveReason || "-")}</td>
         <td class="px-3 py-2">${pp1Esc(pp1ShortDate(r.approveDate))}</td>
+        <td class="px-3 py-2">${pp1Esc(pp1ShortDate(r.leaveDate))}</td>
         <td class="px-3 py-2">${ok ? '<span class="px-2 py-0.5 rounded bg-green-100 text-green-700 text-xs">ออกแล้ว</span>' : `<span class="px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-xs">ยกเลิก</span> <span class="text-xs">${pp1Esc(r.cancelReason)}</span>`}</td>
         <td class="px-3 py-2 text-right">${ok ? `<button data-cancel="${pp1Esc(r.issueId)}" class="text-xs text-red-600 hover:underline whitespace-nowrap"><i class="fa-solid fa-ban mr-1"></i>ยกเลิกเลขนี้</button>` : ""}</td>
       </tr>`;

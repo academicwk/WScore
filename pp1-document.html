@@ -40,6 +40,13 @@
       <section id="issueView">
         <div class="bg-white rounded-xl shadow p-5 mb-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="sm:col-span-2">
+              <label for="reasonSelect" class="block text-xs font-medium text-gray-600 mb-1">สาเหตุที่ออกจากโรงเรียน</label>
+              <select id="reasonSelect" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
+                <option value="graduate">จบการศึกษาระดับประถมศึกษา</option>
+                <option value="transfer">ศึกษาต่อสถานศึกษาอื่น</option>
+              </select>
+            </div>
             <div>
               <label for="roomFilter" class="block text-xs font-medium text-gray-600 mb-1">ห้องเรียน</label>
               <select id="roomFilter" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
@@ -54,9 +61,10 @@
             <div>
               <label for="approveDate" class="block text-xs font-medium text-gray-600 mb-1">วันอนุมัติการจบ</label>
               <input id="approveDate" type="date" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
+              <input id="approveDash" type="text" value="-" disabled aria-label="วันอนุมัติการจบ" class="hidden w-full text-sm border border-gray-200 rounded-lg px-3 py-2 bg-gray-100 text-gray-500">
             </div>
             <div>
-              <label for="leaveDate" class="block text-xs font-medium text-gray-600 mb-1">วันออกจากโรงเรียน</label>
+              <label for="leaveDate" class="block text-xs font-medium text-gray-600 mb-1">วันที่ออกจากโรงเรียน</label>
               <input id="leaveDate" type="date" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
             </div>
             <div class="pp1-number hidden">
@@ -113,7 +121,9 @@
                   <th class="px-3 py-2 text-left">เลขที่</th>
                   <th class="px-3 py-2 text-left">เลขประจำตัว</th>
                   <th class="px-3 py-2 text-left">ชื่อ - สกุล</th>
+                  <th class="px-3 py-2 text-left">สาเหตุที่ออก</th>
                   <th class="px-3 py-2 text-left">วันอนุมัติการจบ</th>
+                  <th class="px-3 py-2 text-left">วันที่ออก</th>
                   <th class="px-3 py-2 text-left">สถานะ</th>
                   <th class="px-3 py-2"></th>
                 </tr>

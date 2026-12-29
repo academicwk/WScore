@@ -11412,6 +11412,20 @@ function handleGeneratePt01Report(body) {
  */
 function pp1Context_() {
   const ctx = pt01Context_();
+  // ห้อง/ชั้นปีปัจจุบันของนักเรียนทุกสถานะ (นักเรียนที่ย้ายแล้วก็ขอ ปพ.1 ได้)
+  const gradeOfClass = {};
+  getCachedSheetData("Classes", 1800).forEach((c) => {
+    const m = /^ป\.([1-6])$/.exec(String(c.GradeLevel).trim());
+    if (m && String(c.AcademicYearID) === ctx.currentYearId) gradeOfClass[String(c.ClassID).trim()] = Number(m[1]);
+  });
+  ctx.gradeOfStudent = {};
+  getCachedSheetData("StudentEnrollments", 1800).forEach((e) => {
+    const c = String(e.ClassID).trim();
+    const sid = String(e.StudentID).trim();
+    if (!gradeOfClass[c]) return;
+    ctx.gradeOfStudent[sid] = gradeOfClass[c];
+    if (!ctx.classOfStudent[sid]) ctx.classOfStudent[sid] = c;
+  });
   ctx.finalByStudent = {};
   getSheetData("FinalResults").forEach((r) => {
     if (String(r.AcademicYearID).trim() !== ctx.currentYearId) return;
@@ -11441,11 +11455,14 @@ function buildPp1Data_(ctx, studentId) {
   const ACT = "กิจกรรมพัฒนาผู้เรียน";
   const problems = [];
   const missingYears = [];
+  const nowGrade = ctx.gradeOfStudent[sid] || 6; // ชั้นปีปัจจุบัน (ย้ายก่อนถึง ป.6 ได้) ปีที่ยังไม่ได้เรียน = เว้นว่างทั้งช่อง
+  const nowLabel = "ป." + nowGrade;
   const isDate = (v) => /^\d{1,2} \S+ \d{4}$/.test(v);
 
   const years = [1, 2, 3, 4, 5, 6].map((gn) => {
     const label = "ป." + gn;
-    let year = ctx.currentYear - (6 - gn);
+    if (gn > nowGrade) return { gradeNumber: gn, year: "", future: true, basic: [], extra: [], activities: [] };
+    let year = ctx.currentYear - (nowGrade - gn);
     let yearId = ctx.yearIdByYear[String(year)] || "";
     const rows = [];
     const add = (subjectId, r, gradeRaw) => {
@@ -11463,7 +11480,7 @@ function buildPp1Data_(ctx, studentId) {
         orderIndex: cur.orderIndex,
       });
     };
-    if (gn < 6) {
+    if (gn < nowGrade) {
       const mine = hist.filter((r) => own(r.GradeLevel) === label);
       if (mine.length) {
         // เรียนซ้ำชั้น -> ใช้ปีล่าสุด
@@ -11489,7 +11506,7 @@ function buildPp1Data_(ctx, studentId) {
       )
     );
     const study = rows.filter((r) => r.subjectType !== ACT);
-    if (gn < 6 && !study.some((r) => r.gradeNum !== null)) missingYears.push(label);
+    if (gn < nowGrade && !study.some((r) => r.gradeNum !== null)) missingYears.push(label);
     return {
       gradeNumber: gn,
       year: isNaN(year) ? "" : String(year),
@@ -11506,12 +11523,12 @@ function buildPp1Data_(ctx, studentId) {
 
   const all = [];
   years.forEach((y) => y.basic.concat(y.extra).forEach((r) => all.push({ gn: y.gradeNumber, r: r })));
-  const blankPast = all.filter((x) => x.gn < 6 && x.r.gradeNum === null);
-  const blankNow = all.filter((x) => x.gn === 6 && x.r.gradeNum === null);
+  const blankPast = all.filter((x) => x.gn < nowGrade && x.r.gradeNum === null);
+  const blankNow = all.filter((x) => x.gn === nowGrade && x.r.gradeNum === null);
   const failed = all.filter((x) => x.r.gradeNum !== null && x.r.gradeNum < 1);
   const acts = [];
   years.forEach((y) => y.activities.forEach((a) => acts.push(a.result)));
-  const actYearsMissing = years.filter((y) => !y.activities.length && missingYears.indexOf("ป." + y.gradeNumber) === -1).map((y) => "ป." + y.gradeNumber);
+  const actYearsMissing = years.filter((y) => !y.future && !y.activities.length && missingYears.indexOf("ป." + y.gradeNumber) === -1).map((y) => "ป." + y.gradeNumber);
   const ev = pt06YearEvaluation_(ctx.currentYearId, sid);
 
   const summary = {
@@ -11556,7 +11573,7 @@ function buildPp1Data_(ctx, studentId) {
   if (!student.admissionDate) lack.push("วันเข้าเรียน");
   if (lack.length) problems.push("ขาด " + lack.join("/"));
   if (blankPast.length) problems.push("เกรดว่าง " + Array.from(new Set(blankPast.map((x) => "ป." + x.gn))).join("/") + " " + blankPast.length + " วิชา");
-  if (blankNow.length) problems.push("ป.6 ยังไม่มีเกรด " + blankNow.length + " วิชา");
+  if (blankNow.length) problems.push(nowLabel + " ยังไม่มีเกรด " + blankNow.length + " วิชา");
   if (failed.length) problems.push("ได้ 0: " + failed.map((x) => x.r.subjectId).join("/"));
   if (summary.activities === "ไม่ผ่าน") problems.push("กิจกรรมไม่ผ่าน");
   else if (!summary.activities) problems.push("ผลกิจกรรมไม่ครบ");
@@ -11564,6 +11581,15 @@ function buildPp1Data_(ctx, studentId) {
     if (!summary[p[0]]) problems.push("ยังไม่มีผล" + p[1]);
     else if (summary[p[0]] === "ไม่ผ่าน") problems.push(p[1] + "ไม่ผ่าน");
   });
+
+  const notes = missingYears.length ? ["เว้นว่าง " + missingYears.join("/") + " (ไม่มีผล)"] : []; // แจ้งให้ทราบ ไม่กันการออก
+  // ศึกษาต่อสถานศึกษาอื่น (ยังไม่จบ): ไม่ใช้เกณฑ์การจบ กันเฉพาะข้อมูลส่วนตัวไม่ครบ/เกรดปีเก่าว่างบางวิชา (29 ธ.ค. 2569)
+  const moveProblems = [];
+  if (lack.length) moveProblems.push("ขาด " + lack.join("/"));
+  if (blankPast.length) moveProblems.push("เกรดว่าง " + Array.from(new Set(blankPast.map((x) => "ป." + x.gn))).join("/") + " " + blankPast.length + " วิชา");
+  const moveNotes = notes.slice();
+  if (blankNow.length) moveNotes.push(nowLabel + " เว้นเกรดว่าง " + blankNow.length + " วิชา");
+  if (failed.length) moveNotes.push("ได้ 0: " + failed.map((x) => x.r.subjectId).join("/"));
 
   // จำนวนแถวที่แม่แบบรับได้โดยประมาณ: ป.1-3 = 20, ป.4-5 = 26, ป.6 = 23 (ตรวจจริงตามแม่แบบอีกครั้งตอนออก ใน pp1Layout_); กิจกรรมปีละ 5
   const overflow = [];
@@ -11581,34 +11607,58 @@ function buildPp1Data_(ctx, studentId) {
     groups: PT01_GROUPS.map((g) => ({ label: g.label, ...pt01Avg_(upper.filter((r) => pt01GroupKey_(r) === g.key)) })),
     overall: pt01Avg_(upper),
     problems: problems,
-    notes: missingYears.length ? ["เว้นว่าง " + missingYears.join("/") + " (ไม่มีผล)"] : [], // แจ้งให้ทราบ ไม่กันการออก
+    notes: notes,
+    moveProblems: moveProblems,
+    moveNotes: moveNotes,
+    grade: nowGrade,
     overflow: overflow,
   };
 }
 
-// หน้าออก ปพ.1: ห้อง ป.6 ปีปัจจุบัน + รายชื่อ + สิ่งที่ยังไม่ครบรายคน
+const PP1_MOVED_GROUP = "MOVED"; // กลุ่มนักเรียนสถานะ "ย้าย" ในหน้า ปพ.1
+
+// นักเรียนสถานะ "ย้าย" ที่ปีปัจจุบันอยู่ชั้น ป.1-6 (แถวจัดห้องของปีปัจจุบัน)
+function pp1MovedEnrollments_(ctx) {
+  const seen = {};
+  return getCachedSheetData("StudentEnrollments", 1800).filter((e) => {
+    const sid = String(e.StudentID).trim();
+    const st = ctx.studentById[sid];
+    if (!st || String(st.Status).trim() !== "ย้าย" || !ctx.gradeOfStudent[sid] || ctx.classOfStudent[sid] !== String(e.ClassID).trim() || seen[sid]) return false;
+    return (seen[sid] = true);
+  });
+}
+
+// หน้าออก ปพ.1: ห้อง ป.1-6 ปีปัจจุบัน + กลุ่มนักเรียนย้าย + สิ่งที่ยังไม่ครบรายคน
+// problems = กันกรณีจบการศึกษา (เฉพาะ ป.6), moveProblems = กันกรณีศึกษาต่อสถานศึกษาอื่น
 function handleGetPp1PageData() {
   const ctx = pp1Context_();
   const classes = getCachedSheetData("Classes", 60)
-    .filter((c) => String(c.AcademicYearID) === ctx.currentYearId && String(c.GradeLevel).trim() === "ป.6")
-    .map((c) => ({ classId: String(c.ClassID), gradeLevel: "ป.6", roomNumber: String(c.RoomNumber), students: [] }))
-    .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, "th", { numeric: true }));
+    .filter((c) => String(c.AcademicYearID) === ctx.currentYearId && /^ป\.[1-6]$/.test(String(c.GradeLevel).trim()))
+    .map((c) => ({ classId: String(c.ClassID), gradeLevel: String(c.GradeLevel).trim(), roomNumber: String(c.RoomNumber), students: [] }))
+    .sort((a, b) => a.gradeLevel.localeCompare(b.gradeLevel) || a.roomNumber.localeCompare(b.roomNumber, "th", { numeric: true }));
   const byId = {};
   classes.forEach((c) => (byId[c.classId] = c));
-  getActiveEnrollments().forEach((e) => {
+  const moved = { classId: PP1_MOVED_GROUP, gradeLevel: "ย้าย", roomNumber: "", students: [] };
+  const add = (group, e) => {
     const c = byId[String(e.ClassID)];
     if (!c) return;
     const d = buildPp1Data_(ctx, e.StudentID);
     if (d.error) return;
-    c.students.push({
+    (group || c).students.push({
+      className: c.gradeLevel + "/" + c.roomNumber,
       studentId: d.student.studentId,
       studentNumber: Number(e.StudentNumber) || 0,
       fullName: d.student.fullName,
       gpa: d.overall.gpa === null ? "" : d.overall.gpa.toFixed(2),
-      problems: d.problems.concat(d.overflow),
+      problems: d.grade === 6 ? d.problems.concat(d.overflow) : ["ยังไม่ถึง ป.6"],
       notes: d.notes,
+      moveProblems: d.moveProblems.concat(d.overflow),
+      moveNotes: d.moveNotes,
     });
-  });
-  classes.forEach((c) => c.students.sort((a, b) => a.studentNumber - b.studentNumber));
+  };
+  getActiveEnrollments().forEach((e) => add(null, e));
+  pp1MovedEnrollments_(ctx).forEach((e) => add(moved, e));
+  classes.concat([moved]).forEach((c) => c.students.sort((a, b) => a.className.localeCompare(b.className) || a.studentNumber - b.studentNumber));
+  if (moved.students.length) classes.push(moved);
   return { status: "success", data: { currentYear: isNaN(ctx.currentYear) ? "" : String(ctx.currentYear), classes: classes } };
 }

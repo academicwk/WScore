@@ -323,9 +323,34 @@ function openStudentModal(mode, data) {
   document.getElementById("nationalityBox").classList.toggle("hidden", !hasNat);
   document.getElementById("personalGrid").className = "grid gap-3 " + (hasNat ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3");
 
+  renderPp1Info(mode === "edit" ? data : null);
   updateGenderFromPrefix();
 
   document.getElementById("studentModal").classList.remove("hidden");
+}
+
+// ข้อมูล ปพ.1 (อ่านอย่างเดียว) แสดงเมื่อออก ปพ.1 จริงแล้ว (29 ธ.ค. 2569)
+function renderPp1Info(st) {
+  const show = !!(st && st.Pp1DocNo);
+  document.getElementById("pp1Box").classList.toggle("hidden", !show);
+  const box = document.getElementById("pp1Info");
+  box.textContent = "";
+  if (!show) return;
+  const thaiDate = (v) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || ""));
+    return m ? +m[3] + "/" + +m[2] + "/" + (+m[1] + 543) : "-";
+  };
+  [
+    ["ชุดที่", st.Pp1SetNo],
+    ["เลขที่", st.Pp1DocNo],
+    ["วันอนุมัติการจบ", thaiDate(st.ApproveDate)],
+    ["วันที่ออกจากโรงเรียน", thaiDate(st.LeaveDate)],
+    ["สาเหตุที่ออก", st.LeaveReason],
+  ].forEach((r) => {
+    const p = document.createElement("p");
+    p.textContent = r[0] + " " + (r[1] || "-");
+    box.appendChild(p);
+  });
 }
 
 function formatDateForInput(value) {
