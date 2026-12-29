@@ -4017,7 +4017,7 @@ function handleAddStudentsBulk(body) {
 }
 
 /**
- * ===== กำหนดข้อมูลนักเรียนทั้งห้อง/ทั้งชั้นในคราวเดียว (28 ธ.ค. 2569) =====
+ * ===== แก้ไขข้อมูลนักเรียนรายคนพร้อมกันทั้งห้อง/ทั้งชั้น (28-29 ธ.ค. 2569) =====
  * แก้ได้เฉพาะ 4 คอลัมน์นี้ของชีต Students คอลัมน์อื่นไม่ถูกแตะ
  */
 const STUDENT_BULK_FIELDS = {
@@ -4072,11 +4072,11 @@ function handleGetStudentBulkFieldsData() {
   return { status: "success", data: { year: year ? String(year.Year) : "", classes: classes, students: students } };
 }
 
-// ตรวจ/จัดรูปค่าที่กำหนด คืน { value } หรือ { error }
+// ตรวจ/จัดรูปค่าใหม่ (ว่าง = ลบค่าเดิม) คืน { value } หรือ { error }
 function studentBulkNormalize_(field, raw) {
   const label = STUDENT_BULK_FIELDS[field].label;
   const v = String(raw === undefined || raw === null ? "" : raw).replace(/\s+/g, " ").trim();
-  if (!v) return { error: "กรุณากรอก" + label };
+  if (!v) return { value: "" };
   if (/[<>]/.test(v) || /^[=+@]/.test(v)) return { error: label + "มีอักขระที่ไม่อนุญาต" };
   if (v.length > 120) return { error: label + "ยาวเกินไป" };
   if (field === "admissionDate") {
@@ -4089,22 +4089,27 @@ function studentBulkNormalize_(field, raw) {
 }
 
 /**
- * body = { values: { ช่อง: ค่าใหม่ }, items: [{ studentId, seen: { ช่อง: ค่าเดิมที่เห็นบนจอ } }] }
- * แก้เฉพาะช่องที่อยู่ใน seen ของแต่ละคน; ค่าในระบบไม่ตรงกับที่เห็นบนจอ (มีคนแก้ไปก่อน) = ข้ามช่องนั้น
+ * body = { changes: [{ studentId, fields: { ช่อง: { from: ค่าเดิมที่เห็นบนจอ, to: ค่าใหม่ } } }] } แต่ละคนมีค่าต่างกันได้
+ * ตรวจครบทุกช่องก่อน ถ้ามีช่องใดผิด = ไม่เขียนเลย; ค่าในระบบไม่ตรงกับที่เห็นบนจอ (มีคนแก้ไปก่อน) = ข้ามช่องนั้น
  */
 function handleUpdateStudentsBulkFields(body) {
-  const rawValues = body.values && typeof body.values === "object" ? body.values : {};
-  const items = Array.isArray(body.items) ? body.items : [];
-  if (!items.length) return { status: "error", message: "กรุณาเลือกนักเรียน" };
-  if (items.length > 500) return { status: "error", message: "แก้ไขได้ครั้งละไม่เกิน 500 คน" };
-  const fields = Object.keys(STUDENT_BULK_FIELDS).filter((f) => rawValues[f] !== undefined);
-  if (!fields.length) return { status: "error", message: "กรุณากรอกข้อมูลอย่างน้อย 1 ช่อง" };
-  const values = {};
-  for (const f of fields) {
-    const n = studentBulkNormalize_(f, rawValues[f]);
-    if (n.error) return { status: "error", message: n.error };
-    values[f] = n.value;
-  }
+  if (!Array.isArray(body.changes)) return { status: "error", message: "หน้าเว็บเป็นรุ่นเก่า กรุณากด Ctrl+F5 แล้วลองใหม่" };
+  if (!body.changes.length) return { status: "error", message: "ยังไม่มีข้อมูลที่แก้ไข" };
+  if (body.changes.length > 500) return { status: "error", message: "แก้ไขได้ครั้งละไม่เกิน 500 คน" };
+  const plan = [];
+  const errors = [];
+  body.changes.forEach((it) => {
+    const sid = String((it && it.studentId) || "").trim();
+    const fields = (it && it.fields) || {};
+    Object.keys(STUDENT_BULK_FIELDS).forEach((f) => {
+      if (!Object.prototype.hasOwnProperty.call(fields, f) || !fields[f]) return;
+      const n = studentBulkNormalize_(f, fields[f].to);
+      if (n.error) errors.push(sid + ": " + n.error);
+      else plan.push({ sid: sid, field: f, from: sdcText_(fields[f].from), to: n.value });
+    });
+  });
+  if (errors.length) return { status: "error", message: "ยังบันทึกไม่ได้ (" + errors.length + " จุด): " + errors.slice(0, 5).join(", ") + (errors.length > 5 ? " ..." : "") };
+  if (!plan.length) return { status: "error", message: "ยังไม่มีข้อมูลที่แก้ไข" };
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) {
@@ -4114,29 +4119,30 @@ function handleUpdateStudentsBulkFields(body) {
     const t = sdcOpen_("Students", ["StudentID"].concat(Object.keys(STUDENT_BULK_FIELDS).map((f) => STUDENT_BULK_FIELDS[f].col)));
     const rowOf = {};
     t.values.forEach((r, i) => { if (i) rowOf[String(r[t.col.StudentID]).trim()] = i; });
-    const cells = {};
+    const cells = {}; // ช่อง -> ค่าใหม่ -> [ตำแหน่งเซลล์]
     const touched = {};
     const skipped = [];
-    items.forEach((it) => {
-      const sid = String((it && it.studentId) || "").trim();
-      const i = rowOf[sid];
-      if (i === undefined) return skipped.push(sid + ": ไม่พบนักเรียน");
-      const seen = (it && it.seen) || {};
-      fields.forEach((f) => {
-        if (!Object.prototype.hasOwnProperty.call(seen, f)) return;
-        const c = t.col[STUDENT_BULK_FIELDS[f].col];
-        const cur = sdcText_(t.values[i][c]);
-        if (cur === values[f]) return;
-        if (cur !== sdcText_(seen[f])) return skipped.push(sid + ": " + STUDENT_BULK_FIELDS[f].label + "ในระบบเปลี่ยนไปแล้ว");
-        (cells[f] = cells[f] || {})[i + 1] = c + 1;
-        touched[sid] = true;
-      });
+    plan.forEach((p) => {
+      const i = rowOf[p.sid];
+      if (i === undefined) return skipped.push(p.sid + ": ไม่พบนักเรียน");
+      const c = t.col[STUDENT_BULK_FIELDS[p.field].col];
+      const cur = sdcText_(t.values[i][c]);
+      if (cur === p.to) return;
+      if (cur !== p.from) return skipped.push(p.sid + ": " + STUDENT_BULK_FIELDS[p.field].label + "ในระบบเปลี่ยนไปแล้ว");
+      const group = (cells[p.field] = cells[p.field] || new Map());
+      if (!group.has(p.to)) group.set(p.to, []);
+      group.get(p.to).push(t.sheet.getRange(i + 1, c + 1).getA1Notation());
+      touched[p.sid] = true;
     });
     const done = [];
     Object.keys(cells).forEach((f) => {
-      const a1 = Object.keys(cells[f]).map((row) => t.sheet.getRange(Number(row), cells[f][row]).getA1Notation());
-      t.sheet.getRangeList(a1).setNumberFormat("@").setValue(values[f]); // เก็บเป็นข้อความเหมือนข้อมูลเดิมของคอลัมน์
-      done.push(STUDENT_BULK_FIELDS[f].label + " " + a1.length + " คน");
+      let n = 0;
+      // เซลล์ที่ได้ค่าเดียวกันเขียนพร้อมกัน (เร็ว) เก็บเป็นข้อความเหมือนข้อมูลเดิมของคอลัมน์
+      cells[f].forEach((a1, value) => {
+        t.sheet.getRangeList(a1).setNumberFormat("@").setValue(value);
+        n += a1.length;
+      });
+      done.push(STUDENT_BULK_FIELDS[f].label + " " + n + " คน");
     });
     const tail = skipped.length ? " (ข้าม " + skipped.length + " รายการ: " + skipped.slice(0, 5).join(", ") + (skipped.length > 5 ? " ..." : "") + ")" : "";
     if (!done.length) return { status: "error", message: "ไม่มีข้อมูลที่ถูกแก้ไข" + tail };
