@@ -99,7 +99,7 @@ function isBlankValue(v) {
 }
 
 function missingStudents(fieldKey) {
-  return allStudents.filter((s) => (s.Status === "กำลังศึกษา" || s.Status === "ขาดเรียนนาน") && isBlankValue(s[fieldKey]));
+  return allStudents.filter((s) => (s.Status === "กำลังศึกษา" || s.Status === "ขาดเรียนนาน") && (isBlankValue(s[fieldKey]) || (fieldKey === "AdmissionDate" && String(s[fieldKey]).trim() === "-"))); // "-" = ไม่มีข้อมูล
 }
 
 function renderMissingData(students) {

@@ -1,7 +1,7 @@
 /**
  * W-Score : แก้ไขข้อมูลนักเรียนรายคนพร้อมกันทั้งห้อง/ทั้งชั้นในตารางเดียว (หน้าจัดการข้อมูลนักเรียน) — 29 ธ.ค. 2569
  * 4 ช่อง: วันที่เข้าศึกษา, โรงเรียนเดิม, จังหวัดโรงเรียนเดิม, ชั้นเรียนสุดท้าย — แต่ละคนใส่ค่าต่างกันได้ บันทึกครั้งเดียว
- * ส่งไปบันทึกเฉพาะช่องที่แก้; สลับห้อง/ชั้นได้โดยค่าที่แก้ค้างไว้ไม่หาย
+ * ช่องที่ว่าง/ไม่ใส่ = "-" (บันทึกให้คนที่แสดงอยู่และคนที่แก้); ส่งไปบันทึกเฉพาะช่องที่เปลี่ยน; สลับห้อง/ชั้นได้โดยค่าที่แก้ค้างไว้ไม่หาย
  */
 const BF_FIELDS = [
   { key: "admissionDate", label: "วันที่เข้าศึกษา", list: "" },
@@ -38,6 +38,13 @@ document.addEventListener("DOMContentLoaded", function () {
   // ออกจากช่อง: จัดรูปให้เป็นมาตรฐาน (วันที่ / ชื่อชั้นแบบย่อ)
   body.addEventListener("change", function (e) {
     if (e.target.dataset.f) bfTidy(e.target);
+  });
+  // "-" เป็นค่าเริ่มต้น: เข้าช่องแล้วล้างให้พิมพ์ได้เลย ออกจากช่องโดยไม่ใส่ = กลับเป็น "-"
+  body.addEventListener("focusin", function (e) {
+    if (e.target.dataset.f && e.target.value === "-") e.target.value = "";
+  });
+  body.addEventListener("focusout", function (e) {
+    if (e.target.dataset.f && e.target.value.trim() === "") e.target.value = "-";
   });
   body.addEventListener("keydown", bfKeydown);
   body.addEventListener("paste", bfPaste);
@@ -126,6 +133,7 @@ function bfScope() {
 // ---------- แปลงค่า ----------
 // ค่าในระบบ (yyyy-MM-dd) -> วว/ดด/ปปปป พ.ศ.; ค่าที่ผิดรูปแบบแสดงตามเดิม
 function bfShow(key, v) {
+  if (v === "") return "-";
   const m = key === "admissionDate" && bulkParseDate(v) ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v) : null;
   return m ? `${m[3]}/${m[2]}/${Number(m[1]) + 543}` : v;
 }
@@ -133,7 +141,7 @@ function bfShow(key, v) {
 // ข้อความในช่อง -> { value } ค่าที่จะบันทึก หรือ { error }
 function bfParse(key, text) {
   const t = String(text || "").replace(/\s+/g, " ").trim();
-  if (!t || t === "-") return { value: "" };
+  if (!t || t === "-") return { value: "-" };
   if (key === "admissionDate") {
     // เดือนแบบย่อ เช่น 16 พ.ค. 2569 -> 16/5/2569
     const short = /^(\d{1,2}) ?([ก-๙.]+) ?(\d{4})$/.exec(t);
@@ -186,7 +194,7 @@ function bfSet(input, text) {
   const old = bfStudent(id)[key];
   const p = bfParse(key, text);
   // พิมพ์กลับเป็นค่าเดิม = ไม่นับว่าแก้
-  const same = text === bfShow(key, old) || (!p.error && p.value === old);
+  const same = text === bfShow(key, old) || (!p.error && p.value === (old || "-"));
   if (same) {
     if (bfEdits[id]) {
       delete bfEdits[id][key];
@@ -215,27 +223,35 @@ function bfPaint(input) {
   const old = bfStudent(id)[f];
   const edit = (bfEdits[id] || {})[f];
   const p = edit === undefined ? null : bfParse(f, edit);
-  const state = p ? (p.error ? "bad" : "edit") : f === "admissionDate" && old && !bulkParseDate(old) ? "broken" : "";
+  const state = p ? (p.error ? "bad" : "edit") : f === "admissionDate" && old && old !== "-" && !bulkParseDate(old) ? "broken" : "";
   const cls = { bad: ["border-red-500", "bg-red-50"], edit: ["border-green-500", "bg-green-50"], broken: ["border-amber-400", "bg-amber-100"], "": ["border-gray-200", "bg-white"] };
   Object.keys(cls).forEach((k) => input.classList.remove(...cls[k]));
   input.classList.add(...cls[state]);
-  input.title = state === "bad" ? p.error : state === "edit" ? "ค่าเดิม: " + (bfShow(f, old) || "(ว่าง)") : state === "broken" ? "วันที่ในระบบผิดรูปแบบ กรุณาแก้ไข" : "";
+  input.title = state === "bad" ? p.error : state === "edit" ? "ค่าเดิม: " + bfShow(f, old) : state === "broken" ? "วันที่ในระบบผิดรูปแบบ กรุณาแก้ไข" : "";
 }
 
-// รายการที่แก้ -> { changes, bad: [{ student, field, error }], cleared }
+// รายการที่จะบันทึก -> { changes, bad: [{ student, field, error }], cleared = ลบค่าเดิม, dashed = ช่องว่างที่เติม "-" }
 function bfPlan() {
-  const out = { changes: [], bad: [], cleared: 0, byField: {} };
+  const out = { changes: [], bad: [], cleared: 0, dashed: 0, byField: {} };
+  const shown = {};
+  bfScope().forEach((s) => (shown[s.studentId] = true));
   bfData.students.forEach((s) => {
     const edit = bfEdits[s.studentId];
-    if (!edit) return;
+    if (!edit && !shown[s.studentId]) return;
     const fields = {};
     BF_FIELDS.forEach((f) => {
-      if (edit[f.key] === undefined) return;
+      if (!edit || edit[f.key] === undefined) {
+        if (s[f.key] === "") {
+          fields[f.key] = { from: "", to: "-" };
+          out.dashed++;
+        }
+        return;
+      }
       const p = bfParse(f.key, edit[f.key]);
       if (p.error) return out.bad.push({ student: s, field: f, error: p.error });
       fields[f.key] = { from: s[f.key], to: p.value };
       out.byField[f.label] = (out.byField[f.label] || 0) + 1;
-      if (p.value === "") out.cleared++;
+      if (p.value === "-") out.cleared++;
     });
     if (Object.keys(fields).length) out.changes.push({ studentId: s.studentId, fields: fields });
   });
@@ -246,10 +262,11 @@ function bfSummary() {
   const plan = bfPlan();
   const inScope = bfScope().filter((s) => bfEdits[s.studentId]).length;
   const other = bfEditCount() - inScope;
-  document.getElementById("bf-save").disabled = bfSaving || !bfEditCount();
+  document.getElementById("bf-save").disabled = bfSaving || (!plan.changes.length && !plan.bad.length);
   document.getElementById("bf-summary").innerHTML =
     `นักเรียน ${bfScope().length} คน · ` +
     (bfEditCount() ? `<span class="text-wprimary font-medium">แก้ไว้ ${bfEditCount()} คน</span>${other ? ` (อยู่ห้อง/ชั้นอื่น ${other} คน)` : ""}` : "ยังไม่มีการแก้ไข") +
+    (plan.dashed ? ` · ช่องว่างที่จะเติม "-" ${plan.dashed} ช่อง` : "") +
     (plan.bad.length ? ` · <span class="text-red-600">ไม่ถูกต้อง ${plan.bad.length} ช่อง</span>` : "");
 }
 
@@ -296,7 +313,7 @@ async function bfFillBlank(key) {
   if (!bfData) return;
   const f = BF_FIELDS.find((x) => x.key === key);
   const targets = Array.from(document.querySelectorAll(`#bf-body input[data-f="${key}"]`)).filter(
-    (i) => i.value.trim() === "" || (key === "admissionDate" && bfParse(key, i.value).error)
+    (i) => ["", "-"].indexOf(i.value.trim()) !== -1 || (key === "admissionDate" && bfParse(key, i.value).error)
   );
   if (!targets.length) {
     Swal.fire({ icon: "info", title: `${f.label}ไม่มีช่องว่าง`, confirmButtonColor: "#268244" });
@@ -342,7 +359,7 @@ async function bfSave() {
     title: `บันทึกข้อมูลนักเรียน ${plan.changes.length} คน?`,
     html: `<ul class="text-sm text-left list-disc ml-6 space-y-1">${Object.keys(plan.byField)
       .map((k) => `<li>${k} ${plan.byField[k]} คน</li>`)
-      .join("")}</ul>${plan.cleared ? `<p class="text-sm text-red-600 mt-2">มีการลบค่าเดิมให้ว่าง ${plan.cleared} ช่อง</p>` : ""}`,
+      .join("")}${plan.dashed ? `<li>เติม "-" ในช่องที่ว่าง ${plan.dashed} ช่อง</li>` : ""}</ul>${plan.cleared ? `<p class="text-sm text-red-600 mt-2">มีการลบค่าเดิม (เปลี่ยนเป็น "-") ${plan.cleared} ช่อง</p>` : ""}`,
     showCancelButton: true,
     confirmButtonText: "บันทึก",
     cancelButtonText: "ยกเลิก",

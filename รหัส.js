@@ -3340,6 +3340,12 @@ function histCurriculumSubjects_(academicYearId, gradeLevel) {
     }));
 }
 
+// "-" = ไม่มีข้อมูล (หน้าแก้ไขทั้งห้อง/ชั้นเติม "-" ในช่องว่าง) — 29 ธ.ค. 2569
+function histDashBlank_(v) {
+  const t = String(v === undefined || v === null ? "" : v).trim();
+  return t === "-" ? "" : t;
+}
+
 // ปีการศึกษา (พ.ศ.) ที่เข้าเรียน จาก AdmissionDate — เข้าตั้งแต่ เม.ย. นับเป็นปีการศึกษาใหม่; อ่านไม่ได้/ว่าง = NaN
 function histAdmissionYear_(v) {
   const text = v instanceof Date ? Utilities.formatDate(v, "Asia/Bangkok", "yyyy-MM-dd") : String(v === undefined || v === null ? "" : v).trim();
@@ -3425,7 +3431,7 @@ function handleGetHistoricalEntryPageData(body) {
       roomNumber: String(c.RoomNumber),
       studentNumber: String(e.StudentNumber),
       fullName: String(s.PrefixName || "") + String(s.FirstName || "") + " " + String(s.LastName || ""),
-      previousSchool: String(s.PreviousSchool || "").trim(),
+      previousSchool: histDashBlank_(s.PreviousSchool),
     });
   });
   students.sort(
@@ -3639,8 +3645,8 @@ function handleGetHistoricalStudentPageData(body) {
       roomNumber: String(c.RoomNumber),
       studentNumber: String(e.StudentNumber),
       fullName: String(s.PrefixName || "") + String(s.FirstName || "") + " " + String(s.LastName || ""),
-      previousSchool: String(s.PreviousSchool || "").trim(),
-      previousSchoolProvince: String(s.PreviousSchoolProvince || "").trim(),
+      previousSchool: histDashBlank_(s.PreviousSchool),
+      previousSchoolProvince: histDashBlank_(s.PreviousSchoolProvince),
     });
   });
   students.sort(
@@ -4072,11 +4078,11 @@ function handleGetStudentBulkFieldsData() {
   return { status: "success", data: { year: year ? String(year.Year) : "", classes: classes, students: students } };
 }
 
-// ตรวจ/จัดรูปค่าใหม่ (ว่าง = ลบค่าเดิม) คืน { value } หรือ { error }
+// ตรวจ/จัดรูปค่าใหม่ (ว่างหรือ "-" = ไม่มีข้อมูล เก็บเป็น "-") คืน { value } หรือ { error }
 function studentBulkNormalize_(field, raw) {
   const label = STUDENT_BULK_FIELDS[field].label;
   const v = String(raw === undefined || raw === null ? "" : raw).replace(/\s+/g, " ").trim();
-  if (!v) return { value: "" };
+  if (!v || v === "-") return { value: "-" };
   if (/[<>]/.test(v) || /^[=+@]/.test(v)) return { error: label + "มีอักขระที่ไม่อนุญาต" };
   if (v.length > 120) return { error: label + "ยาวเกินไป" };
   if (field === "admissionDate") {
