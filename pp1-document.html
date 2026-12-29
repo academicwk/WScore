@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
+<title>ออกเอกสาร ปพ.1 - W-Score</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="assets/js/theme.config.js"></script>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body class="font-sans bg-gray-50">
+
+  <div id="app-header"></div>
+  <div id="app-sidebar"></div>
+
+  <main class="pt-16 lg:pl-64 min-h-screen transition-all">
+    <div class="p-4 sm:p-6">
+
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <h1 class="text-lg font-bold text-wsecondary">
+          <i class="fa-solid fa-file-lines text-wprimary mr-2"></i>ออกเอกสาร ปพ.1 (ระเบียนแสดงผลการเรียน)
+        </h1>
+        <span id="yearBadge" class="text-xs text-gray-500"></span>
+      </div>
+
+      <div class="flex gap-2 mb-4">
+        <button id="tabIssue" class="px-4 py-2 text-sm font-medium rounded-lg"><i class="fa-solid fa-print mr-1.5"></i>ออกเอกสาร</button>
+        <button id="tabRegister" class="px-4 py-2 text-sm font-medium rounded-lg"><i class="fa-solid fa-book mr-1.5"></i>ทะเบียนชุดที่/เลขที่</button>
+      </div>
+
+      <section id="issueView">
+        <div class="bg-white rounded-xl shadow p-5 mb-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label for="roomFilter" class="block text-xs font-medium text-gray-600 mb-1">ห้องเรียน</label>
+              <select id="roomFilter" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30"></select>
+            </div>
+            <div>
+              <label for="modeSelect" class="block text-xs font-medium text-gray-600 mb-1">รูปแบบ</label>
+              <select id="modeSelect" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
+                <option value="draft">ฉบับร่าง (ตรวจทาน ไม่ลงทะเบียน)</option>
+                <option value="issue">ออกจริง (ลงทะเบียนเลข)</option>
+              </select>
+            </div>
+            <div>
+              <label for="approveDate" class="block text-xs font-medium text-gray-600 mb-1">วันอนุมัติการจบ</label>
+              <input id="approveDate" type="date" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
+            </div>
+            <div>
+              <label for="leaveDate" class="block text-xs font-medium text-gray-600 mb-1">วันออกจากโรงเรียน</label>
+              <input id="leaveDate" type="date" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
+            </div>
+            <div class="pp1-number hidden">
+              <label for="setNo" class="block text-xs font-medium text-gray-600 mb-1">ชุดที่ (ตามกระดาษ)</label>
+              <input id="setNo" type="text" maxlength="15" autocomplete="off" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
+            </div>
+            <div class="pp1-number hidden">
+              <label for="startNo" class="block text-xs font-medium text-gray-600 mb-1">เลขที่เริ่มต้น (ตามกระดาษแผ่นแรก)</label>
+              <input id="startNo" type="text" inputmode="numeric" maxlength="10" autocomplete="off" class="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
+            </div>
+          </div>
+          <p id="modeHint" class="text-xs text-gray-500 mt-3"></p>
+        </div>
+
+        <div class="bg-white rounded-xl shadow overflow-hidden">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-b">
+            <div id="summaryText" class="text-sm text-gray-600"></div>
+            <button id="issueBtn" class="px-4 py-2.5 text-sm font-medium text-white bg-wprimary hover:bg-wprimary-dark rounded-lg whitespace-nowrap disabled:opacity-50" disabled>
+              <i class="fa-solid fa-file-pdf mr-1.5"></i><span id="issueBtnText">ออกเอกสาร</span>
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead class="bg-gray-50 text-gray-600">
+                <tr>
+                  <th class="px-3 py-2 w-10 text-center"><input id="checkAll" type="checkbox" aria-label="เลือกทั้งหมด" class="w-4 h-4 accent-wprimary"></th>
+                  <th class="px-3 py-2 text-center w-16">เลขที่</th>
+                  <th class="px-3 py-2 text-left w-24">เลขประจำตัว</th>
+                  <th class="px-3 py-2 text-left">ชื่อ - สกุล</th>
+                  <th class="px-3 py-2 text-center w-24">เฉลี่ย ป.4-6</th>
+                  <th class="px-3 py-2 text-left">ความพร้อมข้อมูล</th>
+                  <th class="px-3 py-2 text-left w-40">ชุดที่ / เลขที่</th>
+                </tr>
+              </thead>
+              <tbody id="studentBody">
+                <tr><td colspan="7" class="px-3 py-8 text-center text-gray-400"><i class="fa-solid fa-circle-notch fa-spin text-wprimary"></i> กำลังโหลดข้อมูล...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="registerView" class="hidden">
+        <div class="bg-white rounded-xl shadow overflow-hidden">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-b">
+            <div id="registerSummary" class="text-sm text-gray-600"></div>
+            <input id="registerSearch" type="search" placeholder="ค้นหาชื่อ เลขประจำตัว ชุดที่ เลขที่" class="w-full sm:w-72 text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-wprimary/30">
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead class="bg-gray-50 text-gray-600">
+                <tr>
+                  <th class="px-3 py-2 text-left">ชุดที่</th>
+                  <th class="px-3 py-2 text-left">เลขที่</th>
+                  <th class="px-3 py-2 text-left">เลขประจำตัว</th>
+                  <th class="px-3 py-2 text-left">ชื่อ - สกุล</th>
+                  <th class="px-3 py-2 text-left">วันอนุมัติการจบ</th>
+                  <th class="px-3 py-2 text-left">สถานะ</th>
+                  <th class="px-3 py-2"></th>
+                </tr>
+              </thead>
+              <tbody id="registerBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+<script src="assets/js/api.config.js"></script>
+<script src="assets/js/menu.config.js"></script>
+<script src="assets/js/layout.js"></script>
+<script src="assets/js/pp1-document.js"></script>
+</body>
+</html>

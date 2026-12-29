@@ -68,6 +68,11 @@ const ACTION_ROLES = {
   getHistoricalStudentPageData: ["REGISTRAR"],
   getPt01PageData: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   generatePt01Report: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  // ปพ.1 (29 ธ.ค. 2569)
+  getPp1PageData: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  getPp1Register: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  generatePp1Report: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
+  cancelPp1Issue: ["REGISTRAR", "ASSISTANT_REGISTRAR"],
   saveHistoricalStudentResults: ["REGISTRAR"],
   getStudents: ["REGISTRAR"],
   addStudent: ["REGISTRAR"],
@@ -393,6 +398,18 @@ function doPost(e) {
         break;
       case "generatePt01Report":
         result = handleGeneratePt01Report(body);
+        break;
+      case "getPp1PageData":
+        result = handleGetPp1PageData();
+        break;
+      case "getPp1Register":
+        result = handleGetPp1Register();
+        break;
+      case "generatePp1Report":
+        result = handleGeneratePp1Report(body);
+        break;
+      case "cancelPp1Issue":
+        result = handleCancelPp1Issue(body);
         break;
       case "saveHistoricalStudentResults":
         result = handleSaveHistoricalStudentResults(body);
@@ -11387,4 +11404,205 @@ function handleGeneratePt01Report(body) {
     if (res) pt01FinishReservation_(res, ok);
     if (copyFile) copyFile.setTrashed(true);
   }
+}
+
+/**
+ * ===== ปพ.1 ระเบียนแสดงผลการเรียน (29 ธ.ค. 2569) =====
+ * ข้อมูลรายคน ป.1-ป.6 (อ่านอย่างเดียว ทางด่วนใช้ร่วมได้) — ใส่แม่แบบ/ออก PDF/ทะเบียน อยู่ใน Pp1Report.js
+ */
+function pp1Context_() {
+  const ctx = pt01Context_();
+  ctx.finalByStudent = {};
+  getSheetData("FinalResults").forEach((r) => {
+    if (String(r.AcademicYearID).trim() !== ctx.currentYearId) return;
+    const k = String(r.StudentID).trim();
+    (ctx.finalByStudent[k] = ctx.finalByStudent[k] || {})[String(r.SubjectID).trim()] = r;
+  });
+  ctx.activityByStudent = {};
+  getSheetData("ActivityResults").forEach((r) => {
+    if (String(r.AcademicYearID).trim() !== ctx.currentYearId) return;
+    const k = String(r.StudentID).trim();
+    (ctx.activityByStudent[k] = ctx.activityByStudent[k] || {})[String(r.SubjectID).trim()] = String(r.Result).trim();
+  });
+  return ctx;
+}
+
+function pp1BirthParts_(v) {
+  const m = /^(\d{1,2}) (\S+) (\d{4})$/.exec(pt01ThaiDate_(v));
+  return m ? m.slice(1) : ["", "", ""];
+}
+
+function buildPp1Data_(ctx, studentId) {
+  const sid = String(studentId).trim();
+  const st = ctx.studentById[sid];
+  if (!st) return { error: "ไม่พบข้อมูลนักเรียน" };
+  const own = (v) => String(v === undefined || v === null ? "" : v).trim();
+  const hist = ctx.histByStudent[sid] || [];
+  const ACT = "กิจกรรมพัฒนาผู้เรียน";
+  const problems = [];
+  const missingYears = [];
+  const isDate = (v) => /^\d{1,2} \S+ \d{4}$/.test(v);
+
+  const years = [1, 2, 3, 4, 5, 6].map((gn) => {
+    const label = "ป." + gn;
+    let year = ctx.currentYear - (6 - gn);
+    let yearId = ctx.yearIdByYear[String(year)] || "";
+    const rows = [];
+    const add = (subjectId, r, gradeRaw) => {
+      const cur = ((ctx.curriculum[yearId] || {})[label] || {})[subjectId] || {};
+      const fb = ctx.subjectById[subjectId] || {};
+      const creditRaw = own(r.Credit) !== "" ? r.Credit : own(cur.credit) !== "" ? cur.credit : fb.Credit;
+      const grade = own(gradeRaw);
+      rows.push({
+        subjectId: subjectId,
+        subjectName: own(r.SubjectName) || own(cur.name) || own(fb.SubjectName) || subjectId,
+        subjectType: own(r.SubjectType) || own(cur.type) || own(fb.SubjectType),
+        hours: Math.round((Number(creditRaw) || 0) * 40),
+        grade: grade,
+        gradeNum: grade !== "" && !isNaN(Number(grade)) ? Number(grade) : null,
+        orderIndex: cur.orderIndex,
+      });
+    };
+    if (gn < 6) {
+      const mine = hist.filter((r) => own(r.GradeLevel) === label);
+      if (mine.length) {
+        // เรียนซ้ำชั้น -> ใช้ปีล่าสุด
+        yearId = mine.map((r) => own(r.AcademicYearID)).reduce((a, y) => (Number(ctx.yearById[y]) > Number(ctx.yearById[a]) ? y : a));
+        year = Number(ctx.yearById[yearId]) || year;
+        mine.filter((r) => own(r.AcademicYearID) === yearId).forEach((r) => add(own(r.SubjectID), r, r.Grade));
+      }
+    } else {
+      const cur = (ctx.curriculum[yearId] || {})[label] || {};
+      const ta = ctx.taByClass[ctx.classOfStudent[sid] || ""] || [];
+      const typeOf = (id) => own((cur[id] || {}).type) || own((ctx.subjectById[id] || {}).SubjectType);
+      const taught = (ta.length ? ta : Object.keys(cur)).filter((id) => id && typeOf(id) !== ACT);
+      const acts = Object.keys(cur).filter((id) => typeOf(id) === ACT);
+      const finals = ctx.finalByStudent[sid] || {};
+      const results = ctx.activityByStudent[sid] || {};
+      Array.from(new Set(taught)).forEach((id) => add(id, {}, finals[id] ? finals[id].GradePoint : ""));
+      acts.forEach((id) => add(id, {}, results[id] || ""));
+    }
+    rows.sort((a, b) =>
+      pp1SubjectCompare_(
+        { SubjectType: a.subjectType, SubjectID: a.subjectId, SubjectName: a.subjectName, OrderIndex: a.orderIndex },
+        { SubjectType: b.subjectType, SubjectID: b.subjectId, SubjectName: b.subjectName, OrderIndex: b.orderIndex }
+      )
+    );
+    const study = rows.filter((r) => r.subjectType !== ACT);
+    if (gn < 6 && !study.some((r) => r.gradeNum !== null)) missingYears.push(label);
+    return {
+      gradeNumber: gn,
+      year: isNaN(year) ? "" : String(year),
+      basic: study.filter((r) => r.subjectType === "พื้นฐาน"),
+      extra: study.filter((r) => r.subjectType !== "พื้นฐาน"),
+      activities: rows.filter((r) => r.subjectType === ACT).map((r) => ({ name: r.subjectName, hours: r.hours, result: r.grade })),
+    };
+  });
+
+  const all = [];
+  years.forEach((y) => y.basic.concat(y.extra).forEach((r) => all.push({ gn: y.gradeNumber, r: r })));
+  const blankPast = all.filter((x) => x.gn < 6 && x.r.gradeNum === null && missingYears.indexOf("ป." + x.gn) === -1);
+  const blankNow = all.filter((x) => x.gn === 6 && x.r.gradeNum === null);
+  const failed = all.filter((x) => x.r.gradeNum !== null && x.r.gradeNum < 1);
+  const acts = [];
+  years.forEach((y) => y.activities.forEach((a) => acts.push(a.result)));
+  const actYearsMissing = years.filter((y) => !y.activities.length).map((y) => "ป." + y.gradeNumber);
+  const ev = pt06YearEvaluation_(ctx.currentYearId, sid);
+
+  const summary = {
+    subjects: failed.length ? "ไม่ผ่าน" : missingYears.length || blankPast.length || blankNow.length || !all.length ? "" : "ผ่าน",
+    readThink: ev.readThink || "",
+    characteristics: ev.characteristics || "",
+    activities: acts.indexOf("มผ") !== -1 ? "ไม่ผ่าน" : actYearsMissing.length || acts.some((a) => a !== "ผ") ? "" : "ผ่าน",
+  };
+
+  const birth = pp1BirthParts_(st.BirthDate);
+  const admissionRaw = histDashBlank_(st.AdmissionDate instanceof Date ? "" : st.AdmissionDate);
+  const admission = st.AdmissionDate instanceof Date || /^\d{4}-\d{1,2}-\d{1,2}/.test(admissionRaw) ? pt01ThaiDate_(st.AdmissionDate) : "";
+  const lastGrade = histDashBlank_(st.LastGradeLevel);
+  const student = {
+    studentId: sid,
+    prefixName: own(st.PrefixName),
+    firstName: own(st.FirstName),
+    lastName: own(st.LastName),
+    fullName: own(st.PrefixName) + own(st.FirstName) + " " + own(st.LastName),
+    citizenId: own(st.CitizenID),
+    gender: own(st.Gender),
+    nationality: own(st.Nationality),
+    religion: own(st.Religion),
+    birthDay: birth[0],
+    birthMonth: birth[1],
+    birthYear: birth[2],
+    fatherName: own(st.FatherName),
+    motherName: own(st.MotherName),
+    admissionDate: isDate(admission) ? admission : "",
+    previousSchool: histDashBlank_(st.PreviousSchool),
+    previousSchoolProvince: histDashBlank_(st.PreviousSchoolProvince),
+    lastGradeLevel: lastGrade,
+  };
+
+  const lack = [];
+  if (!student.citizenId) lack.push("เลขประจำตัวประชาชน");
+  if (!student.birthDay) lack.push("วันเกิด");
+  if (!student.nationality) lack.push("สัญชาติ");
+  if (!student.religion) lack.push("ศาสนา");
+  if (!student.fatherName) lack.push("ชื่อบิดา");
+  if (!student.motherName) lack.push("ชื่อมารดา");
+  if (!student.admissionDate) lack.push("วันเข้าเรียน");
+  if (lack.length) problems.push("ขาด " + lack.join("/"));
+  if (missingYears.length) problems.push("ไม่มีผล " + missingYears.join("/"));
+  if (blankPast.length) problems.push("เกรดว่าง " + Array.from(new Set(blankPast.map((x) => "ป." + x.gn))).join("/") + " " + blankPast.length + " วิชา");
+  if (blankNow.length) problems.push("ป.6 ยังไม่มีเกรด " + blankNow.length + " วิชา");
+  if (failed.length) problems.push("ได้ 0: " + failed.map((x) => x.r.subjectId).join("/"));
+  if (summary.activities === "ไม่ผ่าน") problems.push("กิจกรรมไม่ผ่าน");
+  else if (!summary.activities) problems.push("ผลกิจกรรมไม่ครบ");
+  [["readThink", "อ่าน คิดวิเคราะห์ เขียน"], ["characteristics", "คุณลักษณะฯ"]].forEach((p) => {
+    if (!summary[p[0]]) problems.push("ยังไม่มีผล" + p[1]);
+    else if (summary[p[0]] === "ไม่ผ่าน") problems.push(p[1] + "ไม่ผ่าน");
+  });
+
+  // จำนวนแถวที่แม่แบบรับได้: ป.1-3 = 20, ป.4-5 = 22, ป.6 = 19 (ช่องขวาล่างเป็นที่ลงนาม); กิจกรรม ป.1-3 = 5, ป.4-6 = 6
+  const overflow = [];
+  years.forEach((y, i) => {
+    const n = 1 + (y.basic.length ? y.basic.length + 1 : 0) + (y.extra.length ? y.extra.length + 1 : 0);
+    if (n > (i < 3 ? 20 : i < 5 ? 22 : 19)) overflow.push("ป." + y.gradeNumber + " มีวิชามากกว่าช่องในแบบฟอร์ม");
+    if (y.activities.length > (i < 3 ? 5 : 6)) overflow.push("ป." + y.gradeNumber + " มีกิจกรรมมากกว่าช่องในแบบฟอร์ม");
+  });
+
+  const upper = all.filter((x) => x.gn >= 4).map((x) => x.r);
+  return {
+    student: student,
+    years: years,
+    summary: summary,
+    groups: PT01_GROUPS.map((g) => ({ label: g.label, ...pt01Avg_(upper.filter((r) => pt01GroupKey_(r) === g.key)) })),
+    overall: pt01Avg_(upper),
+    problems: problems,
+    overflow: overflow,
+  };
+}
+
+// หน้าออก ปพ.1: ห้อง ป.6 ปีปัจจุบัน + รายชื่อ + สิ่งที่ยังไม่ครบรายคน
+function handleGetPp1PageData() {
+  const ctx = pp1Context_();
+  const classes = getCachedSheetData("Classes", 60)
+    .filter((c) => String(c.AcademicYearID) === ctx.currentYearId && String(c.GradeLevel).trim() === "ป.6")
+    .map((c) => ({ classId: String(c.ClassID), gradeLevel: "ป.6", roomNumber: String(c.RoomNumber), students: [] }))
+    .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, "th", { numeric: true }));
+  const byId = {};
+  classes.forEach((c) => (byId[c.classId] = c));
+  getActiveEnrollments().forEach((e) => {
+    const c = byId[String(e.ClassID)];
+    if (!c) return;
+    const d = buildPp1Data_(ctx, e.StudentID);
+    if (d.error) return;
+    c.students.push({
+      studentId: d.student.studentId,
+      studentNumber: Number(e.StudentNumber) || 0,
+      fullName: d.student.fullName,
+      gpa: d.overall.gpa === null ? "" : d.overall.gpa.toFixed(2),
+      problems: d.problems.concat(d.overflow),
+    });
+  });
+  classes.forEach((c) => c.students.sort((a, b) => a.studentNumber - b.studentNumber));
+  return { status: "success", data: { currentYear: isNaN(ctx.currentYear) ? "" : String(ctx.currentYear), classes: classes } };
 }

@@ -66,6 +66,7 @@ const FAST_ACTIONS = {
   getHistoricalEntryPageData: "fastcheck", // ผลการเรียนย้อนหลัง (19 ธ.ค. 2569)
   getHistoricalStudentPageData: "fastcheck", // ผลย้อนหลังรายคน (19 ธ.ค. 2569)
   getPt01PageData: "fastcheck", // ออก ปถ.01 (20 ธ.ค. 2569)
+  getPp1PageData: "fastcheck", // ออก ปพ.1 (29 ธ.ค. 2569)
   getYearEvaluationPageData: "fastcheck", // คุณลักษณะฯ/อ่านคิดเขียน (25 ธ.ค. 2569)
   getHomeroomEvaluationData: "fastcheck",
   getStudentCheckPageData: "fastcheck", // ตรวจสอบข้อมูลนักเรียน (28 ธ.ค. 2569)
