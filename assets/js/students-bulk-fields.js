@@ -31,6 +31,8 @@ document.addEventListener("DOMContentLoaded", function () {
   document.getElementById("bf-save").addEventListener("click", bfSave);
   document.querySelectorAll("[data-bf-fill]").forEach((b) => b.addEventListener("click", () => bfFillBlank(b.dataset.bfFill)));
 
+  document.querySelectorAll("[data-bf-dash]").forEach((b) => b.addEventListener("click", () => bfDashAll(b.dataset.bfDash)));
+
   const body = document.getElementById("bf-body");
   body.addEventListener("input", function (e) {
     if (e.target.dataset.f) bfSet(e.target, e.target.value);
@@ -335,6 +337,15 @@ async function bfFillBlank(key) {
   targets.forEach((i) => {
     i.value = text;
     bfSet(i, text);
+  });
+}
+
+// ใส่ "-" ให้ทุกคนที่แสดงอยู่ (แทนค่าเดิมด้วย) ยังไม่บันทึก แก้รายคนต่อได้
+function bfDashAll(key) {
+  if (!bfData) return;
+  document.querySelectorAll(`#bf-body input[data-f="${key}"]`).forEach((i) => {
+    i.value = "-";
+    bfSet(i, "-");
   });
 }
 
