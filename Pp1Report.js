@@ -1,7 +1,8 @@
 // =====================================================================
 // Pp1Report.js — ออก ปพ.1 เป็น PDF + ทะเบียนชุดที่/เลขที่ (29 ธ.ค. 2569)
 // ข้อมูลรายคนคำนวณใน รหัส.js (buildPp1Data_) ไฟล์นี้ใส่ลงแม่แบบ ออก PDF และดูแลทะเบียน Pp1Issues
-// แม่แบบจัดหน้าเองใน Google ชีต (2 แท็บ = 2 หน้า) โค้ดใส่ข้อมูลอย่างเดียว ห้ามแทรก/ลบแถวหรือคอลัมน์ในแม่แบบ
+// แม่แบบจัดหน้าเองใน Google ชีต (2 แท็บ = 2 หน้า) โค้ดใส่ข้อมูลอย่างเดียว
+// ห้ามแทรก/ลบแถวหรือคอลัมน์ในแม่แบบ ยกเว้นแถวในตารางรายวิชาหน้า 1 (ใต้แถว 19 ถึงเหนือที่ลงนาม)
 // =====================================================================
 const PP1_TEMPLATE_FILE_ID = "1SC_uqyHyFRMG71ZueEKI38-LIt7VuD7CNlTixlQ3RW4";
 const PP1_LOG_SHEET = "Pp1Issues";
@@ -289,9 +290,18 @@ function pp1YearLines_(y, limit) {
 }
 
 const PP1_FIRST_ROW = 17; // แถวแรกของตารางรายวิชา
-const PP1_LAST_ROW = 55; // แถวสุดท้ายของช่อง ป.6 (ใต้ลงไปเป็นที่ลงนาม)
-const PP1_LAST_ROW_LEFT = 58; // ช่อง ป.4-5 ใช้ได้ถึงแถวนี้
-const PP1_SECOND_ROW = 37; // แถวเริ่มปกติของ ป.4-6
+
+// จำนวนแถวตารางรายวิชาอ่านจากแม่แบบ: ยึดช่อง "นายทะเบียน" (แถวลงนาม) เป็นหลัก ผู้ใช้แทรก/ลบแถวในตารางเองได้
+// last = แถวสุดท้ายของช่อง ป.6 (เหนือที่ลงนาม 3 แถว), lastLeft = แถวสุดท้ายของช่อง ป.4-5, second = แถวเริ่มปกติของ ป.4-6
+function pp1TableRows_(sh) {
+  const col = sh.getRange(PP1_FIRST_ROW, 30, sh.getMaxRows() - PP1_FIRST_ROW + 1, 1).getValues();
+  const k = col.findIndex((r) => String(r[0]).trim() === "นายทะเบียน");
+  if (k < 30) throw new Error('แม่แบบ ปพ.1 หน้า 1 ไม่พบข้อความ "นายทะเบียน" ใต้ตารางรายวิชา (คอลัมน์ AD)');
+  const sign = PP1_FIRST_ROW + k;
+  const last = sign - 4;
+  const n = last - PP1_FIRST_ROW + 1;
+  return { last: last, lastLeft: sign - 1, second: PP1_FIRST_ROW + 20 + Math.floor((n - 39) / 2) };
+}
 
 /**
  * จัดแถวทั้ง 6 ชั้นปีให้พอดีฟอร์มเดิม (ไม่เปลี่ยนจำนวน/ความสูงแถว): ใช้ช่องว่างระหว่าง ป.1-3 กับ ป.4-6 รับแถวที่เพิ่ม
@@ -302,8 +312,8 @@ function pp1Layout_(years, style) {
     const limit = ((style.namePx - 6) / (PP1_PX_PER_PT * size)) * 0.98;
     const cols = years.map((y) => pp1YearLines_(y, limit));
     const top = Math.max(cols[0].length, cols[1].length, cols[2].length);
-    const latest = Math.min(PP1_LAST_ROW - cols[5].length + 1, PP1_LAST_ROW_LEFT - Math.max(cols[3].length, cols[4].length) + 1);
-    const start = Math.min(PP1_SECOND_ROW, latest);
+    const latest = Math.min(style.rows.last - cols[5].length + 1, style.rows.lastLeft - Math.max(cols[3].length, cols[4].length) + 1);
+    const start = Math.min(style.rows.second, latest);
     if (start >= PP1_FIRST_ROW + top) return { size: size, cols: cols, start: start };
   }
   return null;
@@ -333,9 +343,9 @@ function fillPp1Page1_(sh, d, style) {
   const lay = pp1Layout_(d.years, style);
   if (!lay) throw new Error(s.studentId + " มีรายวิชามากเกินช่องในแบบฟอร์ม");
 
-  // ตารางรายวิชา แถว 17-58 เขียนครั้งเดียว (ค่า + ขนาด + ตัวหนา)
+  // ตารางรายวิชา เขียนครั้งเดียว (ค่า + ขนาด + ตัวหนา)
   const first = PP1_FIRST_ROW;
-  const nRows = 42;
+  const nRows = style.rows.lastLeft - first + 1;
   const vals = [];
   const sizes = [];
   const weights = [];
@@ -360,14 +370,14 @@ function fillPp1Page1_(sh, d, style) {
       }
     });
   });
-  // แถว 56-58 ช่องขวาเป็นพื้นที่ลงนาม จึงเขียนเฉพาะ 28 คอลัมน์ซ้าย
+  // แถวใต้ช่อง ป.6 ด้านขวาเป็นพื้นที่ลงนาม จึงเขียนเฉพาะ 28 คอลัมน์ซ้าย
   const block = (r1, n, w) => {
     const o = r1 - first;
     const cut = (m) => m.slice(o, o + n).map((x) => x.slice(0, w));
     sh.getRange(r1, 1, n, w).setValues(cut(vals)).setFontSizes(cut(sizes)).setFontWeights(cut(weights));
   };
-  block(17, 39, 42);
-  block(56, 3, 28);
+  block(first, style.rows.last - first + 1, 42);
+  block(style.rows.last + 1, style.rows.lastLeft - style.rows.last, 28);
 }
 
 function fillPp1Page2_(sh, d, opts, style) {
@@ -484,10 +494,12 @@ function handleGeneratePp1Report(body) {
     const base = ss.getSheets().slice(0, 2);
     let namePx = 0;
     for (let c = 1; c <= 10; c++) namePx += base[0].getColumnWidth(c);
+    const rows = pp1TableRows_(base[0]);
     let rowPx = 99;
-    for (let r = PP1_FIRST_ROW; r <= PP1_LAST_ROW; r++) rowPx = Math.min(rowPx, base[0].getRowHeight(r));
+    for (let r = PP1_FIRST_ROW; r <= rows.last; r++) rowPx = Math.min(rowPx, base[0].getRowHeight(r));
     const cap = (px) => Math.floor((px / PP1_ROW_PER_PT) * 2 + 0.001) / 2;
     const style = {
+      rows: rows,
       size: Math.min(base[0].getRange("A19").getFontSize() || 9, cap(rowPx)),
       namePx: namePx,
       activitySize: Math.min(base[1].getRange("A6").getFontSize() || 9, cap(base[1].getRowHeight(6))),
