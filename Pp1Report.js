@@ -240,12 +240,11 @@ function pp1Breaks_(t) {
   return Object.keys(out).map(Number).sort((a, b) => a - b);
 }
 
-// คืนบรรทัดของรายวิชา 1 วิชา บรรทัดถัดไปย่อหน้าให้ตรงกับต้นชื่อวิชา; limit = ความกว้างช่องหน่วย em
+// คืนบรรทัดของรายวิชา 1 วิชา บรรทัดถัดไปชิดซ้าย; limit = ความกว้างช่องหน่วย em
 function pp1WrapSubject_(code, name, limit) {
   const head = code + "\u00a0";
   if (pp1Em_(head + name) <= limit) return [head + name];
-  const indent = "\u00a0".repeat(Math.round(pp1Em_(head) / pp1Em_("\u00a0")));
-  const room = [limit - pp1Em_(head), limit - pp1Em_(indent)];
+  const room = [limit - pp1Em_(head), limit]; // บรรทัดถัดไปชิดซ้าย ไม่เยื้อง (ผู้ใช้สั่ง 29 ธ.ค. 2569)
   const lines = [];
   let rest = name;
   while (rest) {
@@ -273,7 +272,7 @@ function pp1WrapSubject_(code, name, limit) {
     lines.push(rest.slice(0, cut).trim());
     rest = rest.slice(cut).trim();
   }
-  return lines.map((l, i) => (i ? indent : head) + l);
+  return lines.map((l, i) => (i ? l : head + l));
 }
 
 // ลำดับแถวของ 1 ชั้นปี
