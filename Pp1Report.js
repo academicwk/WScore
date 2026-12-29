@@ -2,7 +2,7 @@
 // Pp1Report.js — ออก ปพ.1 เป็น PDF + ทะเบียนชุดที่/เลขที่ (29 ธ.ค. 2569)
 // ข้อมูลรายคนคำนวณใน รหัส.js (buildPp1Data_) ไฟล์นี้ใส่ลงแม่แบบ ออก PDF และดูแลทะเบียน Pp1Issues
 // แม่แบบจัดหน้าเองใน Google ชีต (2 แท็บ = 2 หน้า) โค้ดใส่ข้อมูลอย่างเดียว
-// ห้ามแทรก/ลบแถวหรือคอลัมน์ในแม่แบบ ยกเว้นแถวในตารางรายวิชาหน้า 1 (ใต้แถว 19 ถึงเหนือที่ลงนาม)
+// ห้ามแทรก/ลบแถวหรือคอลัมน์ในแม่แบบ ยกเว้นแถวในตารางรายวิชาหน้า 1 (ใต้แถว 19 ถึงเหนือที่ลงนาม) และช่องลงนามที่ย้ายได้
 // =====================================================================
 const PP1_TEMPLATE_FILE_ID = "1SC_uqyHyFRMG71ZueEKI38-LIt7VuD7CNlTixlQ3RW4";
 const PP1_LOG_SHEET = "Pp1Issues";
@@ -416,16 +416,18 @@ function pp1YearLines_(y, limit) {
 
 const PP1_FIRST_ROW = 17; // แถวแรกของตารางรายวิชา
 
-// จำนวนแถวตารางรายวิชาอ่านจากแม่แบบ: ยึดช่อง "นายทะเบียน" (แถวลงนาม) เป็นหลัก ผู้ใช้แทรก/ลบแถวในตารางเองได้
-// last = แถวสุดท้ายของช่อง ป.6 (เหนือที่ลงนาม 3 แถว), lastLeft = แถวสุดท้ายของช่อง ป.4-5, second = แถวเริ่มปกติของ ป.4-6
+// จำนวนแถวตารางรายวิชาอ่านจากแม่แบบ: แถวของตาราง = แถวที่ช่องชื่อวิชาขวา (AC:AL) ผสานเซลล์ไว้ ผู้ใช้แทรก/ลบแถวในตาราง
+// และย้ายช่องลงนาม (นายทะเบียน/วงเล็บชื่อ) ใต้ตารางได้เอง โดยไม่กระทบโค้ด (29 ธ.ค. 2569)
+// last = แถวสุดท้ายของช่อง ป.6, lastLeft = แถวสุดท้ายของช่อง ป.4-5 (ลึกกว่า 3 แถว), second = แถวเริ่มปกติของ ป.4-6
 function pp1TableRows_(sh) {
-  const col = sh.getRange(PP1_FIRST_ROW, 30, sh.getMaxRows() - PP1_FIRST_ROW + 1, 1).getValues();
-  const k = col.findIndex((r) => String(r[0]).trim() === "นายทะเบียน");
-  if (k < 30) throw new Error('แม่แบบ ปพ.1 หน้า 1 ไม่พบข้อความ "นายทะเบียน" ใต้ตารางรายวิชา (คอลัมน์ AD)');
-  const sign = PP1_FIRST_ROW + k;
-  const last = sign - 4;
+  const last = sh
+    .getRange(PP1_FIRST_ROW, 29, sh.getMaxRows() - PP1_FIRST_ROW + 1, 1)
+    .getMergedRanges()
+    .filter((m) => m.getColumn() === 29 && m.getNumColumns() === 10 && m.getNumRows() === 1)
+    .reduce((a, m) => Math.max(a, m.getRow()), 0);
   const n = last - PP1_FIRST_ROW + 1;
-  return { last: last, lastLeft: sign - 1, second: PP1_FIRST_ROW + 20 + Math.floor((n - 39) / 2) };
+  if (n < 30) throw new Error("แม่แบบ ปพ.1 หน้า 1 ไม่พบแถวของตารางรายวิชา (ช่องผสาน AC:AL)");
+  return { last: last, lastLeft: last + 3, second: PP1_FIRST_ROW + 20 + Math.floor((n - 39) / 2) };
 }
 
 /**
