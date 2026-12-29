@@ -7,6 +7,7 @@ let pp1Register = null; // null = ยังโหลดไม่เสร็จ
 let pp1RegisterError = "";
 let pp1Checked = {}; // studentId -> true
 let pp1Manual = {}; // studentId -> เลขที่ที่ผู้ใช้แก้เอง
+let pp1NumberTyped = false; // ผู้ใช้พิมพ์ชุดที่/เลขที่เอง -> ไม่เติมอัตโนมัติทับ
 const PP1_BATCH = 45;
 
 const pp1El = (id) => document.getElementById(id);
@@ -26,8 +27,8 @@ document.addEventListener("DOMContentLoaded", function () {
   pp1El("tabRegister").addEventListener("click", () => pp1ShowTab("register"));
   pp1El("roomFilter").addEventListener("change", () => { pp1Checked = {}; pp1Manual = {}; pp1Render(); });
   pp1El("modeSelect").addEventListener("change", () => { pp1Checked = {}; pp1Render(); });
-  pp1El("setNo").addEventListener("input", pp1RenderNumbers);
-  pp1El("startNo").addEventListener("input", () => { pp1Manual = {}; pp1RenderNumbers(); });
+  pp1El("setNo").addEventListener("input", () => { pp1NumberTyped = true; pp1RenderNumbers(); });
+  pp1El("startNo").addEventListener("input", () => { pp1NumberTyped = true; pp1Manual = {}; pp1RenderNumbers(); });
   pp1El("checkAll").addEventListener("change", (e) => {
     pp1Checked = {};
     if (e.target.checked) pp1Students().filter(pp1Selectable).forEach((s) => (pp1Checked[s.studentId] = true));
@@ -91,7 +92,27 @@ async function pp1LoadRegister() {
     pp1RegisterError = "โหลดทะเบียนไม่สำเร็จ กรุณารีเฟรชหน้า";
   }
   pp1RenderRegister();
+  pp1FillNextNumber();
   if (pp1Data) pp1Render();
+}
+
+// เลขถัดไปจากทะเบียน: ชุดที่ของรายการล่าสุด + เลขที่มากสุดในชุดนั้น + 1 (นับเลขที่ยกเลิกด้วย เพราะกระดาษใช้ไปแล้ว)
+function pp1NextNumber() {
+  const rows = pp1Register || [];
+  if (!rows.length) return null;
+  const last = rows[rows.length - 1]; // ทะเบียนเก็บตามลำดับที่ออก
+  const same = rows.filter((r) => pp1NoKey(r.setNo) === pp1NoKey(last.setNo) && /^\d+$/.test(r.docNo));
+  if (!same.length) return null;
+  const max = same.reduce((a, b) => (Number(b.docNo) > Number(a.docNo) ? b : a));
+  return { setNo: last.setNo, docNo: String(Number(max.docNo) + 1).padStart(max.docNo.length, "0"), lastNo: max.docNo };
+}
+
+// กรอกเลขแรกครั้งเดียว ครั้งต่อไปเติมให้เอง; ขึ้นกระดาษชุดใหม่ผู้ใช้พิมพ์ทับได้
+function pp1FillNextNumber() {
+  const next = pp1NextNumber();
+  if (!next || pp1NumberTyped) return;
+  pp1El("setNo").value = next.setNo;
+  pp1El("startNo").value = next.docNo;
 }
 
 function pp1Class() {
@@ -134,7 +155,7 @@ function pp1Render() {
   pp1El("modeHint").innerHTML =
     '<i class="fa-solid fa-circle-info mr-1"></i>' +
     pp1Esc(issue
-      ? pp1RegisterError || (pp1Register ? "เลือกได้เฉพาะคนที่ข้อมูลครบและยังไม่เคยออก กรุณาตรวจชุดที่/เลขที่ให้ตรงกับกระดาษก่อนกดออกเอกสาร" : "กำลังโหลดทะเบียน...")
+      ? pp1RegisterError || (pp1Register ? pp1NumberHint() : "กำลังโหลดทะเบียน...")
       : "ฉบับร่างออกได้ทุกคนแม้ข้อมูลยังไม่ครบ ช่องที่ยังไม่มีข้อมูลจะเว้นว่าง และมีคำว่าฉบับร่างในช่องหมายเหตุ");
   const list = pp1Students();
   pp1El("studentBody").innerHTML =
@@ -163,6 +184,14 @@ function pp1Render() {
       })
       .join("") || '<tr><td colspan="7" class="px-3 py-8 text-center text-gray-400">ไม่มีนักเรียน</td></tr>';
   pp1RenderNumbers();
+}
+
+function pp1NumberHint() {
+  const next = pp1NextNumber();
+  return (next
+    ? "เลขล่าสุดในทะเบียน ชุดที่ " + next.setNo + " เลขที่ " + next.lastNo + " ระบบเติมเลขถัดไปให้แล้ว ถ้าขึ้นกระดาษชุดใหม่ให้พิมพ์ทับ"
+    : "กรอกชุดที่และเลขที่ของกระดาษแผ่นแรกครั้งเดียว ระบบรันเลขต่อให้ทุกคนตามเลขที่ในห้อง และรันต่อให้ในห้องถัดไป") +
+    " (เลือกได้เฉพาะคนที่ข้อมูลครบและยังไม่เคยออก)";
 }
 
 function pp1RenderNumbers() {
@@ -216,7 +245,7 @@ async function pp1Issue() {
   const numbers = {};
   if (issue) {
     if (!approveDate || !leaveDate) return pp1Warn("กรุณาเลือกวันที่", "ต้องระบุวันอนุมัติการจบและวันออกจากโรงเรียน");
-    if (!setNo) return pp1Warn("กรุณากรอกชุดที่");
+    if (!setNo) return pp1Warn("กรุณากรอกชุดที่", "ดูจากกระดาษ ปพ.1 แผ่นแรก");
     const seen = {};
     (pp1Register || []).forEach((r) => (seen[pp1NoKey(r.setNo) + "|" + pp1NoKey(r.docNo)] = r.studentName));
     for (const s of picked) {
@@ -263,6 +292,7 @@ async function pp1Issue() {
     pp1Checked = {};
     pp1Manual = {};
     pp1El("startNo").value = "";
+    pp1NumberTyped = false;
     pp1LoadRegister();
   }
   Swal.fire({ icon: "success", title: "ออกเอกสารสำเร็จ " + picked.length + " คน", text: "พิมพ์ที่ขนาด 100% (Actual size) กระดาษ A4 หน้า-หลัง", confirmButtonColor: "#268244" });
